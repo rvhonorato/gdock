@@ -1,88 +1,76 @@
+use super::read_or_exit;
+use crate::api;
 use crate::constants::EnergyWeights;
 use crate::evaluator;
 use crate::fitness;
+use crate::input::{Input, Reference};
 use crate::restraints;
-use crate::scoring;
-use crate::structure::read_pdb;
 
-/// Score structures and print results to stdout in TSV format
+/// Score one complex and print the result to stdout, in TSV format.
 pub fn score(
-    receptor_file: String,
-    ligand_file: String,
+    receptor_input: Input,
+    ligand_input: Input,
     restraint_pairs: Option<Vec<(i32, i32)>>,
-    reference_file: Option<String>,
+    reference: Option<Reference>,
     weights: EnergyWeights,
 ) {
-    let receptor_model = read_pdb(&receptor_file);
-    let ligand_model = read_pdb(&ligand_file);
+    let receptor = read_or_exit(&receptor_input);
+    let ligand = read_or_exit(&ligand_input);
 
-    let receptor = receptor_model.0[0].clone();
+    let mut columns = vec!["score", "vdw", "elec", "desolv", "clash"];
+    if restraint_pairs.is_some() {
+        columns.push("air");
+    }
+    columns.extend(["w_vdw", "w_elec", "w_desolv", "w_air", "w_clash"]);
+    if reference.is_some() {
+        columns.extend(["dockq", "lrmsd", "irmsd", "fnat"]);
+    }
+    println!("{}", columns.join("\t"));
 
-    // Print header line for parser-friendly output
-    if restraint_pairs.is_some() && reference_file.is_some() {
-        println!("model\tscore\tvdw\telec\tdesolv\tclash\tair\tw_vdw\tw_elec\tw_desolv\tw_air\tw_clash\tdockq\tlrmsd\tirmsd\tfnat");
-    } else if restraint_pairs.is_some() {
-        println!(
-            "model\tscore\tvdw\telec\tdesolv\tclash\tair\tw_vdw\tw_elec\tw_desolv\tw_air\tw_clash"
-        );
-    } else if reference_file.is_some() {
-        println!("model\tscore\tvdw\telec\tdesolv\tclash\tw_vdw\tw_elec\tw_desolv\tw_air\tw_clash\tdockq\tlrmsd\tirmsd\tfnat");
-    } else {
-        println!("model\tscore\tvdw\telec\tdesolv\tclash\tw_vdw\tw_elec\tw_desolv\tw_air\tw_clash");
+    let terms = api::score(&receptor, &ligand, &weights);
+
+    // The AIR energy needs restraints, so api::score leaves it out.
+    let air = match &restraint_pairs {
+        Some(pairs) => {
+            let restraints = restraints::create_restraints_from_pairs(&receptor, &ligand, pairs);
+            fitness::air_energy(&restraints, &receptor, &ligand)
+        }
+        None => 0.0,
+    };
+
+    let mut values = vec![
+        format!("{:.3}", terms.total + weights.air * air),
+        format!("{:.3}", terms.vdw),
+        format!("{:.3}", terms.elec),
+        format!("{:.3}", terms.desolv),
+        terms.clash.to_string(),
+    ];
+    if restraint_pairs.is_some() {
+        values.push(format!("{air:.3}"));
+    }
+    values.extend([
+        weights.vdw.to_string(),
+        weights.elec.to_string(),
+        weights.desolv.to_string(),
+        weights.air.to_string(),
+        weights.clash.to_string(),
+    ]);
+
+    // The DockQ metrics need a reference complex.
+    if let Some(reference) = &reference {
+        let reference_ligand = read_or_exit(&reference.ligand_input());
+        let evaluator = evaluator::Evaluator::new(receptor, reference_ligand);
+        let metrics = evaluator.calc_metrics(&ligand);
+
+        values.extend([
+            format!("{:.3}", metrics.dockq),
+            format!("{:.2}", metrics.rmsd),
+            format!("{:.2}", metrics.irmsd),
+            format!("{:.3}", metrics.fnat),
+        ]);
     }
 
-    for (model_idx, ligand) in ligand_model.0.iter().enumerate() {
-        let model_number = model_idx + 1;
-
-        let vdw = fitness::vdw_energy(&receptor, ligand);
-        let elec = fitness::elec_energy(&receptor, ligand);
-        let desolv = fitness::desolv_energy(&receptor, ligand);
-        let clashes = fitness::count_clashes(&receptor, ligand).0;
-
-        // Calculate AIR energy only if restraints are provided
-        let air = match &restraint_pairs {
-            Some(pairs) => {
-                let restraints = restraints::create_restraints_from_pairs(&receptor, ligand, pairs);
-                fitness::air_energy(&restraints, &receptor, ligand)
-            }
-            None => 0.0,
-        };
-
-        let total_score = weights.vdw * vdw
-            + weights.elec * elec
-            + weights.desolv * desolv
-            + weights.air * air
-            + weights.clash * clashes as f64;
-
-        // Build output line with model number, score, energy terms, then weights
-        let mut output = format!(
-            "{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{}",
-            model_number, total_score, vdw, elec, desolv, clashes
-        );
-
-        if restraint_pairs.is_some() {
-            output.push_str(&format!("\t{:.3}", air));
-        }
-
-        output.push_str(&format!(
-            "\t{}\t{}\t{}\t{}\t{}",
-            weights.vdw, weights.elec, weights.desolv, weights.air, weights.clash
-        ));
-
-        // Calculate DockQ metrics if reference is provided
-        if let Some(ref_file) = &reference_file {
-            let (_, reference_ligand) = scoring::read_complex(ref_file);
-            let evaluator = evaluator::Evaluator::new(receptor.clone(), reference_ligand);
-            let metrics = evaluator.calc_metrics(ligand);
-
-            output.push_str(&format!(
-                "\t{:.3}\t{:.2}\t{:.2}\t{:.3}",
-                metrics.dockq, metrics.rmsd, metrics.irmsd, metrics.fnat
-            ));
-        }
-
-        println!("{}", output);
-    }
+    println!("{}", values.join("\t"));
 }
 
 #[cfg(test)]
@@ -90,20 +78,23 @@ mod tests {
     use super::*;
     use crate::constants;
 
+    fn input(chain: &str) -> Input {
+        Input {
+            path: "data/2oob.cif".to_string(),
+            chain: Some(chain.to_string()),
+        }
+    }
+
     #[test]
     fn test_score_basic() {
-        // This test just verifies the function doesn't panic
-        // Actual output goes to stdout
-        let weights = constants::EnergyWeights::default();
-
-        // We can't easily capture stdout in a unit test without extra crates,
-        // so we just verify the function runs without panicking
+        // The output goes to stdout, so this test only shows that the function
+        // runs without a panic.
         score(
-            "data/2oob_A.pdb".to_string(),
-            "data/2oob_B.pdb".to_string(),
+            input("A"),
+            input("B"),
             None,
             None,
-            weights,
+            constants::EnergyWeights::default(),
         );
     }
 }

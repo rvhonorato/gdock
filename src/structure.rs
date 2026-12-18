@@ -9,8 +9,6 @@ use std::io::{BufReader, Read};
 use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
-#[cfg(not(target_arch = "wasm32"))]
-use std::io::BufRead;
 
 #[derive(Debug, Clone)]
 pub struct Model(pub Vec<Molecule>);
@@ -327,13 +325,6 @@ pub fn read_pdb_from_str(content: &str) -> Model {
     parse_lines(content.lines())
 }
 
-/// Read a PDB file from disk. Not available on wasm32.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn read_pdb(pdb_file: &str) -> Model {
-    let file = File::open(pdb_file).expect("Cannot open file");
-    parse_lines(BufReader::new(file).lines().map_while(Result::ok))
-}
-
 /// Set how gdock reads mmCIF. gdock reads the first model only, because it
 /// docks one pose at a time. pdbtbx also refuses a file with more than one
 /// model. Read the note about pdbtbx in Cargo.toml.
@@ -596,12 +587,6 @@ mod tests {
     }
 
     #[test]
-    fn test_read_pdb() {
-        let molecule = read_pdb("data/2oob.pdb");
-        assert!(!molecule.0.is_empty())
-    }
-
-    #[test]
     fn test_molecule_new() {
         let mol = Molecule::new();
         assert_eq!(mol.0.len(), 0);
@@ -756,104 +741,6 @@ mod tests {
         let filtered = filter_by_resseq_vec(&mol, &filter_set);
 
         assert_eq!(filtered.0.len(), 0);
-    }
-
-    #[test]
-    fn test_read_pdb_single_model_no_model_record() {
-        // Test with the actual single-model file in the data directory
-        let pdb_path = "data/1h590A_0A.pdb".to_string();
-
-        if !std::path::Path::new(&pdb_path).exists() {
-            println!("Skipping test: {} not found", pdb_path);
-            return;
-        }
-
-        let model = read_pdb(&pdb_path);
-
-        // Should have exactly 1 molecule (no MODEL records)
-        assert_eq!(model.0.len(), 1, "Single-model PDB should have 1 molecule");
-
-        // The molecule should have many atoms
-        assert!(
-            !model.0[0].0.is_empty(),
-            "Single molecule should have atoms"
-        );
-
-        println!("Single-model file has {} atoms", model.0[0].0.len());
-    }
-
-    #[test]
-    fn test_read_pdb_multi_model_with_model_records() {
-        // Test with the actual multi-model file in the data directory
-        let pdb_path = "data/1h590B_0A_poses.pdb".to_string();
-
-        if !std::path::Path::new(&pdb_path).exists() {
-            println!("Skipping test: {} not found", pdb_path);
-            return;
-        }
-
-        let model = read_pdb(&pdb_path);
-
-        // Should have multiple molecules (has MODEL records)
-        assert!(
-            model.0.len() > 1,
-            "Multi-model PDB should have more than 1 molecule, found {}",
-            model.0.len()
-        );
-
-        // Each model should have atoms
-        for (i, molecule) in model.0.iter().enumerate() {
-            println!("Model {} has {} atoms", i + 1, molecule.0.len());
-            assert!(
-                !molecule.0.is_empty(),
-                "Model {} should have atoms (total models: {})",
-                i + 1,
-                model.0.len()
-            );
-        }
-
-        // All models should have the same number of atoms (same protein, different poses)
-        let first_model_atoms = model.0[0].0.len();
-        for (i, molecule) in model.0.iter().enumerate() {
-            assert_eq!(
-                molecule.0.len(),
-                first_model_atoms,
-                "Model {} has {} atoms, expected {}",
-                i + 1,
-                molecule.0.len(),
-                first_model_atoms
-            );
-        }
-
-        println!(
-            "Multi-model file has {} models with {} atoms each",
-            model.0.len(),
-            first_model_atoms
-        );
-    }
-
-    #[test]
-    fn test_read_pdb_backward_compatibility() {
-        // Verify that the test file used in other tests (data/2oob.pdb) works correctly
-        let pdb_path = "data/2oob.pdb".to_string();
-
-        if !std::path::Path::new(&pdb_path).exists() {
-            println!("Skipping test: {} not found", pdb_path);
-            return;
-        }
-
-        let model = read_pdb(&pdb_path);
-
-        // This is a reference complex file - should be single model
-        assert_eq!(model.0.len(), 1, "Reference complex should be single model");
-
-        // Should have atoms
-        assert!(
-            !model.0[0].0.is_empty(),
-            "Reference complex should have atoms"
-        );
-
-        println!("Reference complex file has {} atoms", model.0[0].0.len());
     }
 
     #[test]

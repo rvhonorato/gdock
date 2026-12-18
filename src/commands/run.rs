@@ -2,22 +2,23 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::read_or_exit;
 use crate::api::{self, DockParams, DockRun};
 use crate::constants::EnergyWeights;
 use crate::evaluator;
 use crate::hall_of_fame::HallOfFameEntry;
+use crate::input::{Input, Reference};
 use crate::population;
 use crate::reporting;
 use crate::restraints;
 use crate::runner::select_models;
-use crate::scoring;
-use crate::structure::{self, read_pdb, Molecule};
+use crate::structure::{self, Molecule};
 
 pub struct RunConfig {
-    pub receptor_file: String,
-    pub ligand_file: String,
+    pub receptor: Input,
+    pub ligand: Input,
     pub restraint_pairs: Vec<(i32, i32)>,
-    pub reference_file: Option<String>,
+    pub reference: Option<Reference>,
     pub weights: EnergyWeights,
     pub debug_mode: bool,
     pub output_dir: Option<String>,
@@ -30,10 +31,10 @@ pub use crate::structure::combine_molecules;
 
 pub fn run(config: RunConfig) {
     let RunConfig {
-        receptor_file,
-        ligand_file,
+        receptor: receptor_input,
+        ligand: ligand_input,
         restraint_pairs,
-        reference_file,
+        reference,
         weights,
         debug_mode,
         output_dir,
@@ -43,10 +44,8 @@ pub fn run(config: RunConfig) {
     } = config;
     const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-    let receptor_model = read_pdb(&receptor_file);
-    let ligand_model = read_pdb(&ligand_file);
-    let receptor = receptor_model.0[0].clone();
-    let ligand = ligand_model.0[0].clone();
+    let receptor = read_or_exit(&receptor_input);
+    let ligand = read_or_exit(&ligand_input);
 
     // Only for the header. The API builds its own list for the run.
     let num_restraints =
@@ -57,23 +56,18 @@ pub fn run(config: RunConfig) {
     reporting::header(
         VERSION,
         debug_mode,
-        &receptor_file,
-        &ligand_file,
-        &reference_file,
+        &receptor_input.path,
+        &ligand_input.path,
+        reference.as_ref().map(|r| r.path.as_str()),
         restraint_pairs.len(),
         num_restraints,
         &weights,
     );
 
-    let eval = if let Some(ref_file) = &reference_file {
-        let (_, reference_ligand) = scoring::read_complex(ref_file);
-        Some(evaluator::Evaluator::new(
-            receptor.clone(),
-            reference_ligand,
-        ))
-    } else {
-        None
-    };
+    let eval = reference.as_ref().map(|r| {
+        let reference_ligand = read_or_exit(&r.ligand_input());
+        evaluator::Evaluator::new(receptor.clone(), reference_ligand)
+    });
 
     let out_dir = match &output_dir {
         Some(dir) => {
@@ -424,17 +418,15 @@ fn write_sampling_output(
 mod tests {
     use super::*;
     use crate::hall_of_fame::HallOfFame;
+    use crate::structure::read_structure;
     use std::f64::consts::PI;
 
     #[test]
     fn test_combine_molecules() {
-        let receptor_model = read_pdb("data/2oob_A.pdb");
-        let ligand_model = read_pdb("data/2oob_B.pdb");
+        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
 
-        let receptor = &receptor_model.0[0];
-        let ligand = &ligand_model.0[0];
-
-        let combined = combine_molecules(receptor, ligand);
+        let combined = combine_molecules(&receptor, &ligand);
 
         assert_eq!(
             combined.0.len(),
@@ -445,10 +437,8 @@ mod tests {
 
     #[test]
     fn test_write_sampling_output_creates_files() {
-        let receptor_model = read_pdb("data/2oob_A.pdb");
-        let ligand_model = read_pdb("data/2oob_B.pdb");
-        let receptor = receptor_model.0[0].clone();
-        let ligand = ligand_model.0[0].clone();
+        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
 
         let mut hof = HallOfFame::new();
         hof.try_add(
@@ -494,10 +484,8 @@ mod tests {
 
     #[test]
     fn test_write_sampling_output_sorted_by_fitness() {
-        let receptor_model = read_pdb(&"data/2oob_A.pdb".to_string());
-        let ligand_model = read_pdb(&"data/2oob_B.pdb".to_string());
-        let receptor = receptor_model.0[0].clone();
-        let ligand = ligand_model.0[0].clone();
+        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
 
         // Add entries out of fitness order — worst first
         let mut hof = HallOfFame::new();
@@ -542,10 +530,8 @@ mod tests {
 
     #[test]
     fn test_write_sampling_output_tsv_columns() {
-        let receptor_model = read_pdb("data/2oob_A.pdb");
-        let ligand_model = read_pdb("data/2oob_B.pdb");
-        let receptor = receptor_model.0[0].clone();
-        let ligand = ligand_model.0[0].clone();
+        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
 
         let mut hof = HallOfFame::new();
         hof.try_add(

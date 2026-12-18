@@ -3,6 +3,7 @@ use gdock::constants;
 use gdock::constants::{
     DEFAULT_W_AIR, DEFAULT_W_CLASH, DEFAULT_W_DESOLV, DEFAULT_W_ELEC, DEFAULT_W_VDW,
 };
+use gdock::input;
 
 use clap::Command;
 use std::fs::File;
@@ -52,6 +53,27 @@ fn parse_restraints_file(restraints_file_path: &str) -> Result<Vec<(i32, i32)>, 
     parse_restraints(&contents)
 }
 
+/// Read a `FILE[:CHAIN]` argument. Stop the program on an error.
+fn input_or_exit(matches: &clap::ArgMatches, name: &str) -> input::Input {
+    let value = matches
+        .get_one::<String>(name)
+        .expect("argument is required");
+    input::parse_input(value, name).unwrap_or_else(|e| {
+        eprintln!("Error: {e}");
+        std::process::exit(1);
+    })
+}
+
+/// Read the `--reference FILE:REC_CHAIN:LIG_CHAIN` argument, if it is present.
+fn reference_or_exit(matches: &clap::ArgMatches) -> Option<input::Reference> {
+    matches.get_one::<String>("reference").map(|value| {
+        input::parse_reference(value).unwrap_or_else(|e| {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        })
+    })
+}
+
 fn main() {
     const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -59,15 +81,15 @@ fn main() {
     let receptor_arg = clap::Arg::new("receptor")
         .long("receptor")
         .short('r')
-        .value_name("FILE")
-        .help("Receptor PDB file")
+        .value_name("FILE[:CHAIN]")
+        .help("Receptor mmCIF file, and the chain to read (for example 2oob.cif:A)")
         .required(true);
 
     let ligand_arg = clap::Arg::new("ligand")
         .long("ligand")
         .short('l')
-        .value_name("FILE")
-        .help("Ligand PDB file")
+        .value_name("FILE[:CHAIN]")
+        .help("Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)")
         .required(true);
 
     // Weight arguments (shared by run and score)
@@ -119,8 +141,11 @@ fn main() {
                 .arg(
                     clap::Arg::new("reference")
                         .long("reference")
-                        .value_name("FILE")
-                        .help("Reference PDB file for DockQ calculation"),
+                        .value_name("FILE:REC_CHAIN:LIG_CHAIN")
+                        .help(
+                            "Reference mmCIF complex for the DockQ metrics, with the \
+                             chain of each partner (for example 2oob.cif:A:B)",
+                        ),
                 )
                 .arg(
                     clap::Arg::new("debug")
@@ -178,8 +203,11 @@ fn main() {
                 .arg(
                     clap::Arg::new("reference")
                         .long("reference")
-                        .value_name("FILE")
-                        .help("Reference PDB file for DockQ calculation"),
+                        .value_name("FILE:REC_CHAIN:LIG_CHAIN")
+                        .help(
+                            "Reference mmCIF complex for the DockQ metrics, with the \
+                             chain of each partner (for example 2oob.cif:A:B)",
+                        ),
                 )
                 .args(weight_args),
         )
@@ -240,13 +268,13 @@ fn main() {
                     .unwrap_or_else(|e| eprintln!("Warning: could not set thread pool: {}", e));
             }
 
-            let receptor_file = sub_m.get_one::<String>("receptor").unwrap().clone();
-            let ligand_file = sub_m.get_one::<String>("ligand").unwrap().clone();
-            let reference_file = sub_m.get_one::<String>("reference").cloned();
+            let receptor = input_or_exit(sub_m, "receptor");
+            let ligand = input_or_exit(sub_m, "ligand");
+            let reference = reference_or_exit(sub_m);
             let debug_mode = sub_m.get_flag("debug");
 
             // Validate debug mode
-            if debug_mode && reference_file.is_none() {
+            if debug_mode && reference.is_none() {
                 eprintln!("Error: --debug requires --reference to be specified");
                 std::process::exit(1);
             }
@@ -295,10 +323,10 @@ fn main() {
             let epoch = sub_m.get_flag("epoch");
 
             commands::run::run(commands::run::RunConfig {
-                receptor_file,
-                ligand_file,
+                receptor,
+                ligand,
                 restraint_pairs,
-                reference_file,
+                reference,
                 weights,
                 debug_mode,
                 output_dir,
@@ -308,9 +336,9 @@ fn main() {
             });
         }
         Some(("score", sub_m)) => {
-            let receptor_file = sub_m.get_one::<String>("receptor").unwrap().clone();
-            let ligand_file = sub_m.get_one::<String>("ligand").unwrap().clone();
-            let reference_file = sub_m.get_one::<String>("reference").cloned();
+            let receptor = input_or_exit(sub_m, "receptor");
+            let ligand = input_or_exit(sub_m, "ligand");
+            let reference = reference_or_exit(sub_m);
 
             let restraint_pairs = sub_m.get_one::<String>("restraints").map(|s| {
                 let result = if std::path::Path::new(s).is_file() {
@@ -347,27 +375,17 @@ fn main() {
                     .unwrap_or(DEFAULT_W_CLASH),
             );
 
-            commands::score::score(
-                receptor_file,
-                ligand_file,
-                restraint_pairs,
-                reference_file,
-                weights,
-            );
+            commands::score::score(receptor, ligand, restraint_pairs, reference, weights);
         }
         Some(("restraints", sub_m)) => {
-            let receptor_file = sub_m.get_one::<String>("receptor").unwrap().clone();
-            let ligand_file = sub_m.get_one::<String>("ligand").unwrap().clone();
+            let receptor = input_or_exit(sub_m, "receptor");
+            let ligand = input_or_exit(sub_m, "ligand");
             let cutoff = sub_m.get_one::<f64>("cutoff").copied().unwrap_or(5.0);
             let mode = sub_m.get_one::<String>("mode").unwrap().as_str();
             if mode == "unambig" {
-                commands::restraints::generate_restraints_unambig(
-                    receptor_file,
-                    ligand_file,
-                    cutoff,
-                );
+                commands::restraints::generate_restraints_unambig(receptor, ligand, cutoff);
             } else {
-                commands::restraints::generate_restraints(receptor_file, ligand_file, cutoff);
+                commands::restraints::generate_restraints(receptor, ligand, cutoff);
             }
         }
         _ => unreachable!("subcommand_required prevents this"),

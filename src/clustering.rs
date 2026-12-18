@@ -414,15 +414,12 @@ mod tests {
     #[test]
     fn test_calculate_contacts_with_real_data() {
         use crate::commands::run::combine_molecules;
-        use crate::structure::read_pdb;
+        use crate::structure::read_structure;
 
-        let receptor_model = read_pdb(&"data/2oob_A.pdb".to_string());
-        let ligand_model = read_pdb(&"data/2oob_B.pdb".to_string());
+        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
 
-        let receptor = &receptor_model.0[0];
-        let ligand = &ligand_model.0[0];
-
-        let complex = combine_molecules(receptor, ligand);
+        let complex = combine_molecules(&receptor, &ligand);
         let contacts = calculate_contacts(&complex, 5.0);
 
         // Should have inter-chain contacts (A-B or B-A)

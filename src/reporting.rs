@@ -39,7 +39,7 @@ pub(crate) fn header(
     debug_mode: bool,
     receptor_file: &str,
     ligand_file: &str,
-    reference_file: &Option<String>,
+    reference_file: Option<&str>,
     n_pairs: usize,
     num_restraints: usize,
     weights: &EnergyWeights,
