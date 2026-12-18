@@ -4,9 +4,8 @@ use std::path::PathBuf;
 use super::read_or_exit;
 use crate::api::{self, DockParams, DockRun};
 use crate::constants::EnergyWeights;
-use crate::evaluator;
+use crate::evaluator::{self, Metrics};
 use crate::input::{Input, Reference};
-use crate::output;
 use crate::population;
 use crate::reporting;
 use crate::restraints;
@@ -72,67 +71,43 @@ pub fn run(config: RunConfig) {
         weights,
         ..DockParams::default()
     };
-    let (dock_run, individuals) = evolve(
+    let dock_run = evolve(
         receptor,
         ligand,
         &restraint_pairs,
         &params,
-        eval.as_ref(),
+        eval,
         debug_mode,
     );
 
     reporting::clustering(dock_run.entries().len());
-    let decoys = output::hof_decoys(
-        dock_run.entries(),
-        &dock_run.receptor,
-        dock_run.ligand(),
-        eval.as_ref(),
-    );
+    let decoys = dock_run.decoys();
     reporting::model_table(&decoys, !debug_mode);
 
-    let run_info = output::RunInfo {
-        receptor: receptor_input,
-        ligand: ligand_input,
-        reference,
-        params,
-        restraint_pairs: restraint_pairs.len(),
-        debug: debug_mode,
-        generations_run: dock_run.generations_run,
-        converged_early: dock_run.converged_early,
-    };
     let path = out_dir.join("output.cif");
     fs::write(
         &path,
-        output::to_cif(&run_info, &dock_run.receptor, &decoys, &individuals),
+        dock_run.to_cif(receptor_input, ligand_input, reference, &decoys),
     )
     .expect("Failed to write output.cif");
 
-    reporting::summary(decoys.len(), individuals.len(), &path);
+    reporting::summary(decoys.len(), dock_run.individuals().len(), &path);
     reporting::done();
 }
 
-/// Run the docking with live progress. Also give each individual of each
-/// generation, for `_gdock_individual`.
+/// Run the docking with live progress.
 fn evolve(
     receptor: Molecule,
     ligand: Molecule,
     pairs: &[(i32, i32)],
     params: &DockParams,
-    eval: Option<&evaluator::Evaluator>,
+    eval: Option<evaluator::Evaluator>,
     debug_mode: bool,
-) -> (DockRun, Vec<output::Individual>) {
+) -> DockRun {
     let progress = reporting::new_progress_bar(params.max_generations);
     reporting::evolution_start(params.max_generations, params.population_size);
 
-    // debug mode fits against DockQ instead of the energy score
-    let debug_evaluator = if debug_mode { eval.cloned() } else { None };
-
-    let mut individuals =
-        Vec::with_capacity(((params.max_generations + 1) * params.population_size) as usize);
-
-    let on_generation = |gen: u64, pop: &population::Population| {
-        let metric_vec = eval.map(|e| pop.eval_metrics(e));
-
+    let on_generation = |gen: u64, pop: &population::Population, metrics: Option<&[Metrics]>| {
         let best_idx = pop
             .chromosomes
             .iter()
@@ -143,22 +118,13 @@ fn evolve(
         let best_fitness = pop.chromosomes[best_idx].fitness;
 
         progress.set_position(gen);
-
-        let message = match metric_vec.as_ref() {
-            Some(metrics) => {
-                reporting::progress_message(debug_mode, best_fitness, Some(metrics), best_idx, 0.0)
-            }
-            None => reporting::progress_message(
-                debug_mode,
-                best_fitness,
-                None,
-                best_idx,
-                pop.get_mean_fitness(),
-            ),
-        };
-        progress.set_message(message);
-
-        individuals.extend(output::individuals(gen, pop, metric_vec));
+        progress.set_message(reporting::progress_message(
+            debug_mode,
+            best_fitness,
+            metrics,
+            best_idx,
+            pop.get_mean_fitness(),
+        ));
     };
 
     let dock_run = api::dock_with(
@@ -166,7 +132,8 @@ fn evolve(
         ligand,
         pairs,
         params,
-        debug_evaluator,
+        eval,
+        debug_mode,
         on_generation,
     );
 
@@ -176,5 +143,5 @@ fn evolve(
         dock_run.converged_early,
     );
 
-    (dock_run, individuals)
+    dock_run
 }

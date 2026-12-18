@@ -5,9 +5,9 @@
 //! - `_gdock_run`: the settings and the result of the run, in one row.
 //! - `atom_site`: one model for each output decoy. Each model is the receptor
 //!   and the docked ligand. `pdbx_PDB_model_num` is the model number.
-//! - `_gdock_model`: one row for each model, with the scores, the ranks and
-//!   the genes. `generation` and `individual` link it to its
-//!   `_gdock_individual` row.
+//! - `_gdock_model`: one row for each model: the ranks and the cluster.
+//!   `generation` and `individual` link it to its `_gdock_individual` row,
+//!   which has the genes and the scores.
 //! - `_gdock_individual`: each individual of each generation, with its genes
 //!   and scores. It is the last category, because it is the largest.
 //!
@@ -163,16 +163,6 @@ fn optional(value: Option<impl ToString>) -> Value {
     value.map_or(Value::NotApplicable, text)
 }
 
-fn real(value: f64) -> Value {
-    text(format!("{value:.4}"))
-}
-
-/// A gene needs more digits than a score: a small error in an angle moves
-/// the atoms far from the axis.
-fn gene(value: f64) -> Value {
-    text(format!("{value:.8}"))
-}
-
 impl RunInfo {
     fn items(&self) -> Vec<(&'static str, Value)> {
         let p = &self.params;
@@ -208,58 +198,24 @@ impl RunInfo {
     }
 }
 
-const MODEL_COLUMNS: [&str; 22] = [
+const MODEL_COLUMNS: [&str; 6] = [
     "model_num",
     "generation",
     "individual",
     "score_rank",
     "cluster_rank",
     "cluster_size",
-    "alpha",
-    "beta",
-    "gamma",
-    "x",
-    "y",
-    "z",
-    "score",
-    "vdw",
-    "elec",
-    "desolv",
-    "air",
-    "clash",
-    "dockq",
-    "irmsd",
-    "rmsd",
-    "fnat",
 ];
 
+/// The other data of the model is in its `_gdock_individual` row.
 fn model_row(model_num: usize, d: &Decoy) -> Vec<Value> {
-    // `?`: the run has no reference, so the metric is not known.
-    let metric = |f: fn(&Metrics) -> f64| d.metrics.as_ref().map_or(Value::Unknown, |x| real(f(x)));
-    let e = &d.entry;
     vec![
         text(model_num),
-        text(e.generation),
-        text(e.individual),
+        text(d.entry.generation),
+        text(d.entry.individual),
         text(d.score_rank),
         optional(d.cluster.map(|c| c.rank)),
         optional(d.cluster.map(|c| c.size)),
-        gene(e.genes[0]),
-        gene(e.genes[1]),
-        gene(e.genes[2]),
-        gene(e.genes[3]),
-        gene(e.genes[4]),
-        gene(e.genes[5]),
-        real(e.fitness),
-        real(e.vdw),
-        real(e.elec),
-        real(e.desolv),
-        real(e.air),
-        real(e.clash),
-        metric(|x| x.dockq),
-        metric(|x| x.irmsd),
-        metric(|x| x.rmsd),
-        metric(|x| x.fnat),
     ]
 }
 
@@ -414,22 +370,37 @@ mod tests {
     fn the_genes_in_the_file_rebuild_the_model() {
         let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
         let input = read_structure("data/2oob.cif", Some("B")).unwrap();
-        let start = crate::utils::position_ligand(&receptor, input.clone());
-        let decoys = hof_decoys(hall_of_fame().entries(), &receptor, &start, None);
-        let text = to_cif(&run_info(), &receptor, &decoys, &[]);
-
-        // Rebuild model 2 from the input and the genes in the file.
+        let params = DockParams {
+            max_generations: 3,
+            population_size: 20,
+            ..DockParams::default()
+        };
+        let run = crate::api::dock(receptor.clone(), input.clone(), &[], &params);
+        let decoys = run.decoys();
+        let text = run.to_cif(run_info().receptor, run_info().ligand, None, &decoys);
         let blocks = cif::parse(&text).unwrap();
-        let rows = blocks[0].category("gdock_model").unwrap();
-        let row = rows.rows().nth(1).unwrap();
-        let gene =
-            |item: &str| -> f64 { row[rows.column(item).unwrap()].unwrap().parse().unwrap() };
+        let block = &blocks[0];
+
+        // Model 2 links to its individual, which has the genes.
+        let models = block.category("gdock_model").unwrap();
+        let model_row = models.rows().nth(1).unwrap();
+        let link = |item: &str| model_row[models.column(item).unwrap()];
+        let individuals = block.category("gdock_individual").unwrap();
+        let column = |item: &str| individuals.column(item).unwrap();
+        let row = individuals
+            .rows()
+            .find(|r| {
+                r[column("generation")] == link("generation")
+                    && r[column("individual")] == link("individual")
+            })
+            .unwrap();
+        let gene = |item: &str| -> f64 { row[column(item)].unwrap().parse().unwrap() };
         let rebuilt = crate::utils::position_ligand(&receptor, input)
             .rotate(gene("alpha"), gene("beta"), gene("gamma"))
             .displace(gene("x"), gene("y"), gene("z"));
 
         // The atoms of model 2 in atom_site, after the receptor atoms.
-        let atoms = blocks[0].category("atom_site").unwrap();
+        let atoms = block.category("atom_site").unwrap();
         let model = atoms.column("pdbx_PDB_model_num").unwrap();
         let chain = atoms.column("auth_asym_id").unwrap();
         let x = atoms.column("Cartn_x").unwrap();
@@ -491,13 +462,11 @@ mod tests {
 
         let rows = block.category("gdock_model").unwrap();
         assert_eq!(rows.row_count(), 2);
-        let num = rows.column("model_num").unwrap();
-        let dockq = rows.column("dockq").unwrap();
         let first = rows.rows().next().unwrap();
-        assert_eq!(first[num], Some("1"));
-        assert_eq!(first[rows.column("score").unwrap()], Some("-100.0000"));
-        // No reference, so DockQ is `?`.
-        assert_eq!(first[dockq], None);
+        assert_eq!(first[rows.column("model_num").unwrap()], Some("1"));
+        assert_eq!(first[rows.column("score_rank").unwrap()], Some("1"));
+        // The scores are only in _gdock_individual.
+        assert_eq!(rows.column("score"), None);
 
         // Model 1 is the complex: both chains are in it.
         for chain in ["A", "B"] {

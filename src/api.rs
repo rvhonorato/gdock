@@ -7,15 +7,25 @@ use rand::rngs::StdRng;
 use rand::SeedableRng;
 
 use crate::chromosome::Chromosome;
+use crate::cif;
 use crate::constants::{self, EnergyWeights};
-use crate::evaluator::Evaluator;
+use crate::evaluator::{Evaluator, Metrics};
 use crate::fitness;
 use crate::hall_of_fame::HallOfFameEntry;
+use crate::input::{Input, Reference};
+use crate::output::{self, Decoy, Individual, RunInfo};
 use crate::population::Population;
 use crate::restraints::create_ambiguous_restraints_from_pairs;
 use crate::runner::{run_ga, select_models};
 use crate::structure::{self, combine_molecules, Molecule};
 use crate::utils::position_ligand;
+
+/// Read one chain of the first model of mmCIF text. `chain` is an
+/// `auth_asym_id` value. Give `None` if the text has one chain. `label`
+/// names the input in the error.
+pub fn parse_cif(cif: &str, chain: Option<&str>, label: &str) -> Result<Molecule, String> {
+    cif::read_molecule(cif, label, chain)
+}
 
 /// Read the first model of a PDB string. `label` names the input in the error.
 pub fn parse_molecule(pdb: &str, label: &str) -> Result<Molecule, String> {
@@ -112,10 +122,15 @@ pub struct DockRun {
     pub generations_run: u64,
     pub converged_early: bool,
     pub receptor: Molecule,
+    pub params: DockParams,
     sampling: bool,
     // The ligand at the start position, which the genes refer to.
     ligand: Molecule,
     entries: Vec<HallOfFameEntry>,
+    individuals: Vec<Individual>,
+    restraint_pairs: usize,
+    reference: Option<Evaluator>,
+    debug: bool,
 }
 
 impl DockRun {
@@ -127,6 +142,45 @@ impl DockRun {
     /// The Hall-of-Fame entries, in no special order.
     pub fn entries(&self) -> &[HallOfFameEntry] {
         &self.entries
+    }
+
+    /// Each individual of each generation.
+    pub fn individuals(&self) -> &[Individual] {
+        &self.individuals
+    }
+
+    /// The output decoys: the cluster centres and the best decoys by score,
+    /// in the sequence of their score. With a reference, each decoy has its
+    /// DockQ metrics. This call does the FCC clustering.
+    pub fn decoys(&self) -> Vec<Decoy> {
+        output::hof_decoys(
+            &self.entries,
+            &self.receptor,
+            &self.ligand,
+            self.reference.as_ref(),
+        )
+    }
+
+    /// Give the `output.cif` text. The inputs name the files and the chains
+    /// in `_gdock_run`.
+    pub fn to_cif(
+        &self,
+        receptor: Input,
+        ligand: Input,
+        reference: Option<Reference>,
+        decoys: &[Decoy],
+    ) -> String {
+        let run = RunInfo {
+            receptor,
+            ligand,
+            reference,
+            params: self.params.clone(),
+            restraint_pairs: self.restraint_pairs,
+            debug: self.debug,
+            generations_run: self.generations_run,
+            converged_early: self.converged_early,
+        };
+        output::to_cif(&run, &self.receptor, decoys, &self.individuals)
     }
 
     fn pose(&self, rank: usize, entry: &HallOfFameEntry, cluster_size: usize) -> Pose {
@@ -202,23 +256,26 @@ pub fn dock(
     pairs: &[(i32, i32)],
     params: &DockParams,
 ) -> DockRun {
-    dock_with(receptor, ligand, pairs, params, None, |_, _| {})
+    dock_with(receptor, ligand, pairs, params, None, false, |_, _, _| {})
 }
 
-/// [`dock`] with the extras of the CLI.
+/// [`dock`] with a reference and a progress report.
 ///
-/// `debug_evaluator` makes the fitness the DockQ against a reference, not the
-/// energy. `on_generation` gets each evaluated population, for progress reports.
+/// With `reference`, each individual and each decoy gets its DockQ metrics.
+/// `debug` makes the fitness the DockQ, not the energy, and needs a
+/// reference. `on_generation` gets each evaluated population and, with a
+/// reference, its metrics.
 pub fn dock_with<F>(
     receptor: Molecule,
     ligand: Molecule,
     pairs: &[(i32, i32)],
     params: &DockParams,
-    debug_evaluator: Option<Evaluator>,
-    on_generation: F,
+    reference: Option<Evaluator>,
+    debug: bool,
+    mut on_generation: F,
 ) -> DockRun
 where
-    F: FnMut(u64, &Population),
+    F: FnMut(u64, &Population, Option<&[Metrics]>),
 {
     let restraints = create_ambiguous_restraints_from_pairs(&receptor, &ligand, pairs);
     let original = ligand.clone();
@@ -236,24 +293,35 @@ where
         original,
         restraints,
         params.weights,
-        debug_evaluator,
+        reference.clone().filter(|_| debug),
     );
 
+    let mut individuals =
+        Vec::with_capacity(((params.max_generations + 1) * params.population_size) as usize);
     let ga = run_ga(
         pop,
         &mut rng,
         params.max_generations,
         params.sampling.unwrap_or(constants::HALL_OF_FAME_MAX_SIZE),
-        on_generation,
+        |generation, population| {
+            let metrics = reference.as_ref().map(|e| population.eval_metrics(e));
+            on_generation(generation, population, metrics.as_deref());
+            individuals.extend(output::individuals(generation, population, metrics));
+        },
     );
 
     DockRun {
         generations_run: ga.generations_run,
         converged_early: ga.converged_early,
         receptor,
+        params: params.clone(),
         sampling: params.sampling.is_some(),
         ligand,
         entries: ga.hall_of_fame.entries().to_vec(),
+        individuals,
+        restraint_pairs: pairs.len(),
+        reference,
+        debug,
     }
 }
 
@@ -341,6 +409,82 @@ mod tests {
         assert_eq!(
             pdb.lines().filter(|l| l.starts_with("ATOM")).count(),
             n_atoms
+        );
+    }
+
+    fn cif_inputs() -> (Molecule, Molecule) {
+        let text = std::fs::read_to_string("data/2oob.cif").unwrap();
+        (
+            parse_cif(&text, Some("A"), "receptor").unwrap(),
+            parse_cif(&text, Some("B"), "ligand").unwrap(),
+        )
+    }
+
+    fn input(chain: &str) -> Input {
+        Input {
+            path: "data/2oob.cif".to_string(),
+            chain: Some(chain.to_string()),
+        }
+    }
+
+    #[test]
+    fn parse_cif_reads_one_chain_and_names_the_input_in_errors() {
+        let (_, ligand) = cif_inputs();
+        assert_eq!(ligand.0.len(), 574);
+        assert!(ligand.0.iter().all(|a| a.chainid == "B"));
+
+        let text = std::fs::read_to_string("data/2oob.cif").unwrap();
+        let err = parse_cif(&text, Some("Z"), "ligand").unwrap_err();
+        assert!(
+            err.starts_with("ligand: the file has no chain 'Z'"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn dock_with_a_reference_gives_metrics_for_each_individual() {
+        let (receptor, ligand) = cif_inputs();
+        let reference = Evaluator::new(receptor.clone(), ligand.clone());
+        let mut calls = 0;
+        let run = dock_with(
+            receptor,
+            ligand,
+            &[],
+            &quick_params(),
+            Some(reference),
+            false,
+            |_, population, metrics| {
+                calls += 1;
+                assert_eq!(metrics.unwrap().len(), population.chromosomes.len());
+            },
+        );
+
+        assert_eq!(run.individuals().len(), calls * 20);
+        assert!(run.individuals().iter().all(|i| i.metrics.is_some()));
+        assert!(run.decoys().iter().all(|d| d.metrics.is_some()));
+    }
+
+    #[test]
+    fn to_cif_gives_the_same_output_as_the_cli() {
+        let (receptor, ligand) = cif_inputs();
+        let run = dock(receptor, ligand, &[(933, 6)], &quick_params());
+        let decoys = run.decoys();
+
+        let text = run.to_cif(input("A"), input("B"), None, &decoys);
+        let blocks = cif::parse(&text).unwrap();
+        let block = &blocks[0];
+
+        let info = block.category("gdock_run").unwrap();
+        let row = info.rows().next().unwrap();
+        assert_eq!(row[info.column("population_size").unwrap()], Some("20"));
+        assert_eq!(row[info.column("restraint_pairs").unwrap()], Some("1"));
+        assert_eq!(
+            block.category("gdock_model").unwrap().row_count(),
+            decoys.len()
+        );
+        assert_eq!(
+            block.category("gdock_individual").unwrap().row_count(),
+            run.individuals().len()
         );
     }
 }
