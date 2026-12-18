@@ -4,10 +4,12 @@
 
 use std::collections::HashSet;
 
-use gdock::api::{self, DockParams, Pose};
+use gdock::api::{self, DockParams};
 use gdock::clustering::{self, ClusteringConfig};
 use gdock::constants::{self, EnergyWeights};
+use gdock::input::Input;
 use gdock::restraints::{find_ambiguous_pairs, find_unambiguous_pairs, parse_tbl};
+use gdock::runner::Decoy;
 use gdock::structure::{combine_molecules, Molecule};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -15,8 +17,9 @@ use pyo3::types::PyDict;
 use rayon::ThreadPoolBuilder;
 use serde::Serialize;
 
-fn parse_molecule(pdb: &str, label: &str) -> PyResult<Molecule> {
-    api::parse_molecule(pdb, label).map_err(PyValueError::new_err)
+/// Read one chain of mmCIF text. `label` names the input in the error.
+fn read(cif: &str, chain: Option<&str>, label: &str) -> PyResult<Molecule> {
+    api::read_molecule(cif, label, chain).map_err(PyValueError::new_err)
 }
 
 /// Convert a serializable value to a Python object through JSON.
@@ -30,8 +33,10 @@ fn to_py<T: Serialize>(py: Python<'_>, value: &T) -> PyResult<Py<PyAny>> {
 /// Score a receptor-ligand complex using the gdock energy function.
 ///
 /// Args:
-///     receptor_pdb: PDB string of the receptor
-///     ligand_pdb: PDB string of the ligand
+///     receptor_cif: mmCIF text of the receptor
+///     ligand_cif: mmCIF text of the ligand
+///     receptor_chain: chain of the receptor; needed if the text has more than one chain
+///     ligand_chain: chain of the ligand; needed if the text has more than one chain
 ///     w_vdw: Weight for van der Waals energy (default: 0.4)
 ///     w_elec: Weight for electrostatic energy (default: 0.05)
 ///     w_desolv: Weight for desolvation energy (default: 3.4)
@@ -40,18 +45,21 @@ fn to_py<T: Serialize>(py: Python<'_>, value: &T) -> PyResult<Py<PyAny>> {
 /// Returns:
 ///     dict with keys: vdw, elec, desolv, clash, total
 #[pyfunction]
-#[pyo3(signature = (receptor_pdb, ligand_pdb, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_clash=constants::DEFAULT_W_CLASH))]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_clash=constants::DEFAULT_W_CLASH))]
 fn score(
     py: Python<'_>,
-    receptor_pdb: &str,
-    ligand_pdb: &str,
+    receptor_cif: &str,
+    ligand_cif: &str,
+    receptor_chain: Option<&str>,
+    ligand_chain: Option<&str>,
     w_vdw: f64,
     w_elec: f64,
     w_desolv: f64,
     w_clash: f64,
 ) -> PyResult<Py<PyDict>> {
-    let receptor = parse_molecule(receptor_pdb, "Receptor")?;
-    let ligand = parse_molecule(ligand_pdb, "Ligand")?;
+    let receptor = read(receptor_cif, receptor_chain, "receptor")?;
+    let ligand = read(ligand_cif, ligand_chain, "ligand")?;
 
     let weights = EnergyWeights::new(w_vdw, w_elec, w_desolv, constants::DEFAULT_W_AIR, w_clash);
     let s = api::score(&receptor, &ligand, &weights);
@@ -65,33 +73,42 @@ fn score(
     Ok(dict.into())
 }
 
-/// A single docking model.
+/// One output decoy: model `model` in the `output` text.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Model {
-    rank: usize,
-    fitness: f64,
+    model: usize,
+    score_rank: usize,
+    cluster_rank: Option<usize>,
+    cluster_size: Option<usize>,
+    generation: u64,
+    individual: usize,
+    score: f64,
     vdw: f64,
     elec: f64,
     desolv: f64,
     air: f64,
     clash: f64,
-    cluster_size: usize,
-    pdb: String,
+    cif: String,
 }
 
 impl Model {
-    fn new(pose: &Pose, receptor: &Molecule) -> Self {
+    fn new(model: usize, decoy: &Decoy, receptor: &Molecule) -> Self {
+        let e = &decoy.entry;
         Self {
-            rank: pose.rank,
-            fitness: pose.fitness,
-            vdw: pose.vdw,
-            elec: pose.elec,
-            desolv: pose.desolv,
-            air: pose.air,
-            clash: pose.clash,
-            cluster_size: pose.cluster_size,
-            pdb: pose.complex_pdb(receptor),
+            model,
+            score_rank: decoy.score_rank,
+            cluster_rank: decoy.cluster.map(|c| c.rank),
+            cluster_size: decoy.cluster.map(|c| c.size),
+            generation: e.generation,
+            individual: e.individual,
+            score: e.fitness,
+            vdw: e.vdw,
+            elec: e.elec,
+            desolv: e.desolv,
+            air: e.air,
+            clash: e.clash,
+            cif: combine_molecules(receptor, &decoy.ligand).to_cif_string(),
         }
     }
 }
@@ -103,22 +120,22 @@ struct DockResult {
     generations_run: u64,
     converged_early: bool,
     models: Vec<Model>,
-    clustered_models: Vec<Model>,
+    output: String,
 }
 
 /// Run the genetic algorithm docking pipeline.
 ///
 /// Args:
-///     receptor_pdb: PDB string of the receptor
-///     ligand_pdb: PDB string of the ligand
+///     receptor_cif: mmCIF text of the receptor
+///     ligand_cif: mmCIF text of the ligand
+///     receptor_chain: chain of the receptor; needed if the text has more than one chain
+///     ligand_chain: chain of the ligand; needed if the text has more than one chain
 ///     restraints: List of (receptor_resseq, ligand_resseq) pairs, or the path
 ///                 of a HADDOCK AIR .tbl file
 ///     max_generations: Maximum number of GA generations (default: 250)
 ///     population_size: Number of individuals in the GA population (default: 150)
 ///     ncores: Number of CPU threads for parallel fitness evaluation (default: all available)
 ///     seed: Random seed for reproducibility (default: 42)
-///     sampling: If set, collect up to this many unique poses and return all of
-///               them in `models`, sorted by fitness, without clustering.
 ///     w_vdw: Weight for van der Waals energy (default: 0.4)
 ///     w_elec: Weight for electrostatic energy (default: 0.05)
 ///     w_desolv: Weight for desolvation energy (default: 3.4)
@@ -129,31 +146,37 @@ struct DockResult {
 ///     dict with keys:
 ///         - generationsRun: number of generations executed
 ///         - convergedEarly: true if the GA stopped before max_generations
-///         - models: models ranked by fitness
-///         - clusteredModels: cluster centres ranked by fitness (empty in sampling mode)
+///         - models: the output decoys (the cluster centres and the five best
+///           by score), best score first
+///         - output: the `output.cif` text, as the CLI `run` writes it
 ///
-///     Each model has rank, fitness, vdw, elec, desolv, air, clash, clusterSize, pdb.
+///     Each model has model (its model number in `output`), scoreRank,
+///     clusterRank and clusterSize (None if it is not a cluster centre),
+///     generation and individual (its row in `_gdock_individual`), score,
+///     vdw, elec, desolv, air, clash, and cif (the mmCIF text of the
+///     receptor and the docked ligand).
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (receptor_pdb, ligand_pdb, restraints=None, max_generations=None, population_size=None, ncores=None, seed=None, sampling=None, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_air=constants::DEFAULT_W_AIR, w_clash=constants::DEFAULT_W_CLASH))]
+#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, restraints=None, max_generations=None, population_size=None, ncores=None, seed=None, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_air=constants::DEFAULT_W_AIR, w_clash=constants::DEFAULT_W_CLASH))]
 fn dock(
     py: Python<'_>,
-    receptor_pdb: &str,
-    ligand_pdb: &str,
+    receptor_cif: &str,
+    ligand_cif: &str,
+    receptor_chain: Option<&str>,
+    ligand_chain: Option<&str>,
     restraints: Option<pyo3::Bound<'_, pyo3::PyAny>>,
     max_generations: Option<u64>,
     population_size: Option<u64>,
     ncores: Option<usize>,
     seed: Option<u64>,
-    sampling: Option<usize>,
     w_vdw: f64,
     w_elec: f64,
     w_desolv: f64,
     w_air: f64,
     w_clash: f64,
 ) -> PyResult<Py<PyDict>> {
-    let receptor = parse_molecule(receptor_pdb, "Receptor")?;
-    let ligand = parse_molecule(ligand_pdb, "Ligand")?;
+    let receptor = read(receptor_cif, receptor_chain, "receptor")?;
+    let ligand = read(ligand_cif, ligand_chain, "ligand")?;
 
     let pairs: Vec<(i32, i32)> = match restraints {
         None => vec![],
@@ -174,8 +197,8 @@ fn dock(
         max_generations: max_generations.unwrap_or(defaults.max_generations),
         population_size: population_size.unwrap_or(defaults.population_size),
         seed: seed.unwrap_or(defaults.seed),
-        sampling,
         weights: EnergyWeights::new(w_vdw, w_elec, w_desolv, w_air, w_clash),
+        ..defaults
     };
 
     // 0 tells rayon to use all available logical CPUs (its default behaviour).
@@ -187,15 +210,27 @@ fn dock(
     let result = py.detach(|| {
         pool.install(|| {
             let run = api::dock(receptor, ligand, &pairs, &params);
-            let (clustered, ranked) = run.poses();
-            let models = |poses: &[Pose]| -> Vec<Model> {
-                poses.iter().map(|p| Model::new(p, &run.receptor)).collect()
+            let decoys = run.decoys();
+            // Python gives text, not files, so the inputs have generic names.
+            let input = |name: &str, chain: Option<&str>| Input {
+                path: name.to_string(),
+                chain: chain.map(str::to_string),
             };
+            let output = run.to_cif(
+                input("receptor", receptor_chain),
+                input("ligand", ligand_chain),
+                None,
+                &decoys,
+            );
             DockResult {
                 generations_run: run.generations_run,
                 converged_early: run.converged_early,
-                models: models(&ranked),
-                clustered_models: models(&clustered),
+                models: decoys
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| Model::new(i + 1, d, &run.receptor))
+                    .collect(),
+                output,
             }
         })
     });
@@ -206,8 +241,10 @@ fn dock(
 /// Find restraint pairs from the interface of a complex.
 ///
 /// Args:
-///     receptor_pdb: PDB string of the receptor, in the bound position
-///     ligand_pdb: PDB string of the ligand, in the bound position
+///     receptor_cif: mmCIF text of the receptor, in the bound position
+///     ligand_cif: mmCIF text of the ligand, in the bound position
+///     receptor_chain: chain of the receptor; needed if the text has more than one chain
+///     ligand_chain: chain of the ligand; needed if the text has more than one chain
 ///     cutoff: Heavy-atom distance cutoff in Å (default: 5.0)
 ///     mode: "ambig" pairs all interface residues of the two chains (default);
 ///           "unambig" gives the closest ligand residue for each receptor residue
@@ -215,15 +252,17 @@ fn dock(
 /// Returns:
 ///     list of (receptor_resseq, ligand_resseq) pairs, valid input for `dock`
 #[pyfunction]
-#[pyo3(signature = (receptor_pdb, ligand_pdb, cutoff=5.0, mode="ambig"))]
+#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0, mode="ambig"))]
 fn generate_restraints(
-    receptor_pdb: &str,
-    ligand_pdb: &str,
+    receptor_cif: &str,
+    ligand_cif: &str,
+    receptor_chain: Option<&str>,
+    ligand_chain: Option<&str>,
     cutoff: f64,
     mode: &str,
 ) -> PyResult<Vec<(i32, i32)>> {
-    let receptor = parse_molecule(receptor_pdb, "Receptor")?;
-    let ligand = parse_molecule(ligand_pdb, "Ligand")?;
+    let receptor = read(receptor_cif, receptor_chain, "receptor")?;
+    let ligand = read(ligand_cif, ligand_chain, "ligand")?;
     let pairs = match mode {
         "ambig" => find_ambiguous_pairs(&receptor, &ligand, cutoff),
         "unambig" => find_unambiguous_pairs(&receptor, &ligand, cutoff),
@@ -250,13 +289,21 @@ fn tbl_to_pairs(tbl: &str) -> PyResult<Vec<(i32, i32)>> {
 
 /// Compute the inter-chain contacts of a receptor-ligand complex.
 ///
+/// The chain arguments are as in `score`.
+///
 /// Returns:
 ///     sorted list of contact strings ("chainA resA chainB resB")
 #[pyfunction]
-#[pyo3(signature = (receptor_pdb, ligand_pdb, cutoff=5.0))]
-fn contacts(receptor_pdb: &str, ligand_pdb: &str, cutoff: f64) -> PyResult<Vec<String>> {
-    let receptor = parse_molecule(receptor_pdb, "Receptor")?;
-    let ligand = parse_molecule(ligand_pdb, "Ligand")?;
+#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0))]
+fn contacts(
+    receptor_cif: &str,
+    ligand_cif: &str,
+    receptor_chain: Option<&str>,
+    ligand_chain: Option<&str>,
+    cutoff: f64,
+) -> PyResult<Vec<String>> {
+    let receptor = read(receptor_cif, receptor_chain, "receptor")?;
+    let ligand = read(ligand_cif, ligand_chain, "ligand")?;
     let complex = combine_molecules(&receptor, &ligand);
     let mut contacts: Vec<String> = clustering::calculate_contacts(&complex, cutoff)
         .into_iter()
@@ -327,14 +374,40 @@ mod tests {
     use pyo3::types::PyList;
     use pyo3::Python;
 
+    /// Two CA atoms in chain A, two in chain B.
+    const COMPLEX_CIF: &str = "data_test
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM 1 C CA ALA A 1 0.000 0.000 0.000
+ATOM 2 C CA ALA A 2 3.800 0.000 0.000
+ATOM 3 C CA ALA B 1 10.000 0.000 0.000
+ATOM 4 C CA ALA B 2 13.800 0.000 0.000
+";
+
     #[test]
     fn test_score() {
-        let receptor_pdb = "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\nATOM      2  CA  ALA A   2       1.000   0.000   0.000  1.00  0.00           C\nEND\n";
-        let ligand_pdb =
-            "ATOM      1  CA  ALA B   1       5.000   0.000   0.000  1.00  0.00           C\nEND\n";
-
         Python::attach(|py| {
-            let result = score(py, receptor_pdb, ligand_pdb, 0.4, 0.05, 3.4, 1.0).unwrap();
+            let result = score(
+                py,
+                COMPLEX_CIF,
+                COMPLEX_CIF,
+                Some("A"),
+                Some("B"),
+                0.4,
+                0.05,
+                3.4,
+                1.0,
+            )
+            .unwrap();
             let dict = result.bind(py);
             let vdw: f64 = dict.get_item("vdw").unwrap().unwrap().extract().unwrap();
             let total: f64 = dict.get_item("total").unwrap().unwrap().extract().unwrap();
@@ -345,20 +418,18 @@ mod tests {
 
     #[test]
     fn test_dock_runs_a_few_generations() {
-        let receptor_pdb = "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\nATOM      2  CA  ALA A   2       3.800   0.000   0.000  1.00  0.00           C\nEND\n";
-        let ligand_pdb = "ATOM      1  CA  ALA B   1      10.000   0.000   0.000  1.00  0.00           C\nATOM      2  CA  ALA B   2      13.800   0.000   0.000  1.00  0.00           C\nEND\n";
-
         Python::attach(|py| {
             let result = dock(
                 py,
-                receptor_pdb,
-                ligand_pdb,
+                COMPLEX_CIF,
+                COMPLEX_CIF,
+                Some("A"),
+                Some("B"),
                 None,
                 Some(2),
                 None,
                 None,
                 Some(1),
-                None,
                 constants::DEFAULT_W_VDW,
                 constants::DEFAULT_W_ELEC,
                 constants::DEFAULT_W_DESOLV,
@@ -374,15 +445,11 @@ mod tests {
                 .extract()
                 .unwrap();
             assert!(generations_run >= 1);
-            let _converged_early: bool = dict
-                .get_item("convergedEarly")
-                .unwrap()
-                .unwrap()
-                .extract()
-                .unwrap();
             let models = dict.get_item("models").unwrap().unwrap();
             let models = models.cast::<PyList>().unwrap();
             assert!(models.len() > 0);
+            let output: String = dict.get_item("output").unwrap().unwrap().extract().unwrap();
+            assert!(output.starts_with("data_gdock"));
         });
     }
 }
