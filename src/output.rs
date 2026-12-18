@@ -15,7 +15,7 @@
 //! receptor (`utils::position_ligand`), rotate it by `alpha`, `beta`,
 //! `gamma` around its center, then move it by `x`, `y`, `z`.
 //!
-//! A query tool such as DuckDB can then join the files of many runs.
+//! A query tool can then join the files of many runs.
 
 use std::fmt::Write;
 
