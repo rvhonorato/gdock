@@ -304,6 +304,9 @@ The file has these categories:
 
 | Category | Rows | Contents |
 |---|---|---|
+| `_entry` | 1 | The name of the data block |
+| `_audit_conform` | 1 | The dictionary that the standard categories follow: PDBx/mmCIF v5.420 |
+| `_software` | 1 | The name and the version of gdock |
 | `_gdock_run` | 1 | The inputs, the weights, the seed, and the result of the run |
 | `atom_site` | one model per decoy | The receptor and the docked ligand of each output decoy |
 | `_gdock_model` | one per decoy | `model_num`, `score_rank`, `cluster_rank`, `cluster_size`, and the link to `_gdock_individual` |
@@ -314,6 +317,11 @@ Model `n` in `atom_site` is row `n` of `_gdock_model`. Each model row links to
 its individual with `generation` and `individual`. The scores and the genes
 are only in `_gdock_individual`, so you read a model's score from the
 individual that has the same `generation` and `individual`.
+
+The `_gdock_*` categories are gdock's own. No mmCIF dictionary defines them,
+so a validator reports their tags as unknown. `atom_site` keeps the
+`label_asym_id`, `label_entity_id` and `label_seq_id` values of the input
+file.
 
 A `.` value means that the item does not apply, for example the cluster of a
 decoy that is not a cluster centre. A `?` value means that the value is not

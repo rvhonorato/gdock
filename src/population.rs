@@ -256,6 +256,7 @@ mod tests {
             altloc: ' ',
             resname: "ALA".to_string(),
             chainid: chainid.to_string(),
+            label: Default::default(),
             resseq,
             icode: ' ',
             x,

@@ -27,6 +27,15 @@ impl Model {
 #[derive(Debug, Clone)]
 pub struct Molecule(pub Vec<Atom>);
 
+/// The `label_*` items of an mmCIF atom. gdock does not use them. It keeps
+/// them to write them back, because the PDBx dictionary requires them.
+#[derive(Debug, Clone, Default)]
+pub struct AtomLabel {
+    pub asym_id: String,
+    pub entity_id: String,
+    pub seq_id: Option<i32>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Atom {
     pub serial: i32,
@@ -49,6 +58,7 @@ pub struct Atom {
     pub rmin2: f64,
     pub eps_1_4: f64,
     pub rmin2_1_4: f64,
+    pub label: AtomLabel,
 }
 
 impl Default for Molecule {
@@ -161,6 +171,7 @@ impl Atom {
             altloc: ' ',
             resname: String::new(),
             chainid: String::new(),
+            label: Default::default(),
             resseq: 0,
             icode: ' ',
             x: 0.0,
@@ -430,6 +441,7 @@ mod tests {
             altloc: ' ',
             resname: "ALA".to_string(),
             chainid: "A".to_string(),
+            label: Default::default(),
             resseq: 1,
             icode: ' ',
             x,

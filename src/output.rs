@@ -89,7 +89,6 @@ impl RunInfo {
         let p = &self.params;
         let reference = self.reference.as_ref();
         vec![
-            ("version", text(env!("CARGO_PKG_VERSION"))),
             ("receptor", text(&self.receptor.path)),
             ("receptor_chain", optional(self.receptor.chain.as_ref())),
             ("ligand", text(&self.ligand.path)),
@@ -209,7 +208,7 @@ pub fn to_cif(
     individuals: &[Individual],
 ) -> String {
     let mut out = String::new();
-    cif::data_block(&mut out, "gdock");
+    cif::write_header(&mut out, "gdock");
     cif::write_items(&mut out, "gdock_run", &run.items());
     cif::write_atom_site(
         &mut out,

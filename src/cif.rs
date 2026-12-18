@@ -14,7 +14,7 @@
 use std::borrow::Cow;
 use std::fmt::{self, Write};
 
-use crate::structure::{assign_parameters, element_from_name, Atom, Molecule};
+use crate::structure::{assign_parameters, element_from_name, Atom, AtomLabel, Molecule};
 
 /// An error from [`parse`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -481,6 +481,9 @@ struct AtomSiteColumns {
     occupancy: Option<usize>,
     tempfactor: Option<usize>,
     model: Option<usize>,
+    label_asym: Option<usize>,
+    label_entity: Option<usize>,
+    label_seq: Option<usize>,
 }
 
 impl AtomSiteColumns {
@@ -509,6 +512,9 @@ impl AtomSiteColumns {
             occupancy: atoms.column("occupancy"),
             tempfactor: atoms.column("B_iso_or_equiv"),
             model: atoms.column("pdbx_PDB_model_num"),
+            label_asym: atoms.column("label_asym_id"),
+            label_entity: atoms.column("label_entity_id"),
+            label_seq: atoms.column("label_seq_id"),
         })
     }
 }
@@ -612,6 +618,11 @@ fn atom_from_row(
         Some(element) => element.to_string(),
         None => element_from_name(&atom.name),
     };
+    atom.label = AtomLabel {
+        asym_id: optional(columns.label_asym).unwrap_or("").to_string(),
+        entity_id: optional(columns.label_entity).unwrap_or("").to_string(),
+        seq_id: optional(columns.label_seq).and_then(|s| s.parse().ok()),
+    };
 
     assign_parameters(&mut atom);
     Ok(atom)
@@ -678,7 +689,7 @@ pub fn list_chains(content: &str, source: &str) -> Result<Vec<String>, String> {
     Ok(atom_rows(&block, source)?.map_or_else(Vec::new, |atoms| atoms.chains()))
 }
 
-const ATOM_SITE_COLUMNS: [&str; 19] = [
+const ATOM_SITE_COLUMNS: [&str; 20] = [
     "group_PDB",
     "id",
     "type_symbol",
@@ -686,6 +697,7 @@ const ATOM_SITE_COLUMNS: [&str; 19] = [
     "label_alt_id",
     "label_comp_id",
     "label_asym_id",
+    "label_entity_id",
     "label_seq_id",
     "pdbx_PDB_ins_code",
     "Cartn_x",
@@ -722,12 +734,20 @@ where
             id += 1;
             let name = quote(&atom.name);
             let resname = quote(&atom.resname);
-            let chain = text_or_unknown(&atom.chainid);
-            let element = text_or_unknown(&atom.element);
+            let chain = text_or(&atom.chainid, "?");
+            let element = text_or(&atom.element, "?");
+            // An atom without a label chain (from a PDB file) keeps its
+            // author chain there, so that viewers still split the chains.
+            let label_asym = text_or(&atom.label.asym_id, &chain);
+            let entity = text_or(&atom.label.entity_id, ".");
+            let seq = atom
+                .label
+                .seq_id
+                .map_or(Cow::Borrowed("."), |n| Cow::Owned(n.to_string()));
             let _ = writeln!(
                 out,
-                "ATOM {id} {element} {name} {altloc} {resname} {chain} ? {icode} \
-                 {x:.3} {y:.3} {z:.3} {occupancy:.2} {tempfactor:.2} \
+                "ATOM {id} {element} {name} {altloc} {resname} {label_asym} {entity} {seq} \
+                 {icode} {x:.3} {y:.3} {z:.3} {occupancy:.2} {tempfactor:.2} \
                  {resseq} {resname} {chain} {name} {model}",
                 altloc = char_value(atom.altloc, "."),
                 icode = char_value(atom.icode, "?"),
@@ -744,11 +764,10 @@ where
     out.push_str("#\n");
 }
 
-/// Give a text field as a token. An empty text has no value, so it becomes
-/// `?`.
-fn text_or_unknown(text: &str) -> Cow<'_, str> {
+/// Give a text field as a token, or `empty` if the text is empty.
+fn text_or<'a>(text: &'a str, empty: &'a str) -> Cow<'a, str> {
     if text.is_empty() {
-        Cow::Borrowed("?")
+        Cow::Borrowed(empty)
     } else {
         quote(text)
     }
@@ -764,11 +783,45 @@ fn char_value(c: char, empty: &'static str) -> Cow<'static, str> {
     }
 }
 
+/// The PDBx/mmCIF dictionary version that the `atom_site` output was checked
+/// against.
+const PDBX_DICT_VERSION: &str = "5.420";
+
+/// Start a data block for a file that gdock writes. The block name is also
+/// `_entry.id`. `_audit_conform` names the dictionary, and `_software`
+/// names gdock.
+pub fn write_header(out: &mut String, name: &str) {
+    data_block(out, name);
+    write_items(out, "entry", &[("id", name.into())]);
+    write_items(
+        out,
+        "audit_conform",
+        &[
+            ("dict_name", "mmcif_pdbx.dic".into()),
+            ("dict_version", PDBX_DICT_VERSION.into()),
+            (
+                "dict_location",
+                "https://mmcif.wwpdb.org/dictionaries/ascii/mmcif_pdbx_v50.dic".into(),
+            ),
+        ],
+    );
+    write_items(
+        out,
+        "software",
+        &[
+            ("pdbx_ordinal", "1".into()),
+            ("name", "gdock".into()),
+            ("version", env!("CARGO_PKG_VERSION").into()),
+            ("classification", "model building".into()),
+        ],
+    );
+}
+
 impl Molecule {
     /// Give the atoms as an mmCIF file with one model.
     pub fn to_cif_string(&self) -> String {
         let mut out = String::new();
-        data_block(&mut out, "gdock");
+        write_header(&mut out, "gdock");
         write_atom_site(&mut out, [&self.0]);
         out
     }
@@ -1063,5 +1116,72 @@ mod tests {
         // gdock reads the first model only.
         let copy = read_molecule(&out, "two.cif", None).unwrap();
         assert_eq!(copy.0.len(), receptor.0.len());
+    }
+
+    #[test]
+    fn the_label_items_go_from_the_input_to_the_output() {
+        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let first = &receptor.0[0].label;
+        assert_eq!(
+            (
+                first.asym_id.as_str(),
+                first.entity_id.as_str(),
+                first.seq_id
+            ),
+            ("A", "1", Some(8))
+        );
+
+        let text = receptor.to_cif_string();
+        let block = one_block(&text);
+        let atoms = block.category("atom_site").unwrap();
+        let row = atoms.rows().next().unwrap();
+        let item = |name: &str| row[atoms.column(name).unwrap()];
+        assert_eq!(item("label_asym_id"), Some("A"));
+        assert_eq!(item("label_entity_id"), Some("1"));
+        assert_eq!(item("label_seq_id"), Some("8"));
+
+        let copy = read_molecule(&text, "copy.cif", None).unwrap();
+        assert_eq!(copy.0[0].label.seq_id, Some(8));
+    }
+
+    #[test]
+    fn an_atom_without_labels_keeps_its_author_chain_as_the_label_chain() {
+        let mut molecule = read_structure("data/2oob.cif", Some("B")).unwrap();
+        molecule.0.truncate(1);
+        molecule.0[0].label = AtomLabel::default();
+
+        let text = molecule.to_cif_string();
+        let block = one_block(&text);
+        let atoms = block.category("atom_site").unwrap();
+        let row = atoms.rows().next().unwrap();
+        let item = |name: &str| row[atoms.column(name).unwrap()];
+        assert_eq!(item("label_asym_id"), Some("B"));
+        // `.` is read as no value.
+        assert_eq!(item("label_entity_id"), None);
+        assert_eq!(item("label_seq_id"), None);
+        assert!(text.contains(" B . . "), "{text}");
+    }
+
+    #[test]
+    fn write_header_names_the_entry_the_dictionary_and_gdock() {
+        let mut out = String::new();
+        write_header(&mut out, "gdock");
+        let block = one_block(&out);
+
+        let value = |category: &str, item: &str| {
+            let c = block.category(category).unwrap();
+            c.rows().next().unwrap()[c.column(item).unwrap()].map(str::to_string)
+        };
+        assert_eq!(value("entry", "id").as_deref(), Some("gdock"));
+        assert_eq!(
+            value("audit_conform", "dict_name").as_deref(),
+            Some("mmcif_pdbx.dic")
+        );
+        assert_eq!(value("software", "name").as_deref(), Some("gdock"));
+        assert_eq!(
+            value("software", "classification").as_deref(),
+            Some("model building")
+        );
+        assert!(out.contains("'model building'"), "{out}");
     }
 }
