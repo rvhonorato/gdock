@@ -1,9 +1,10 @@
 use crate::constants;
 use crate::toppar;
 
-use pdbtbx::{ContainsAtomConformer, ContainsAtomConformerResidue};
+use crate::cif;
 use std::collections::HashSet;
-use std::io::{BufReader, Read};
+#[cfg(not(target_arch = "wasm32"))]
+use std::io::Read;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
@@ -34,7 +35,7 @@ pub struct Atom {
     pub name: String,
     pub altloc: char,
     pub resname: String,
-    pub chainid: char,
+    pub chainid: String,
     pub resseq: i16,
     pub icode: char,
     pub x: f64,
@@ -152,7 +153,7 @@ impl Atom {
             name: String::new(),
             altloc: ' ',
             resname: String::new(),
-            chainid: ' ',
+            chainid: String::new(),
             resseq: 0,
             icode: ' ',
             x: 0.0,
@@ -177,7 +178,7 @@ impl Atom {
             self.name,
             self.altloc,
             self.resname,
-            self.chainid,
+            self.chainid.chars().next().unwrap_or(' '),
             self.resseq,
             self.icode,
             self.x,
@@ -229,7 +230,7 @@ fn process_atom_line(line: &str) -> Option<Atom> {
     atom.resname = get_str(17, 20).trim().to_string();
 
     // Column 22: Chain identifier
-    atom.chainid = get_str(21, 22).chars().next().unwrap_or(' ');
+    atom.chainid = get_str(21, 22).trim().to_string();
 
     // Columns 23-26: Residue sequence number
     atom.resseq = get_str(22, 26).trim().parse().ok()?;
@@ -325,54 +326,183 @@ pub fn read_pdb_from_str(content: &str) -> Model {
     parse_lines(content.lines())
 }
 
-/// Set how gdock reads mmCIF. gdock reads the first model only, because it
-/// docks one pose at a time. pdbtbx also refuses a file with more than one
-/// model. Read the note about pdbtbx in Cargo.toml.
-fn mmcif_options() -> pdbtbx::ReadOptions {
-    let mut options = pdbtbx::ReadOptions::default();
-    options
-        .set_format(pdbtbx::Format::Mmcif)
-        .set_level(pdbtbx::StrictnessLevel::Loose)
-        .set_only_first_model(true);
-    options
-}
-
-/// Make one message from the pdbtbx errors. pdbtbx gives the error
-/// "Data Block not opened" for input that is not CIF. For the user, this
-/// error means a wrong file format.
-fn read_error(source: &str, errors: &[pdbtbx::PDBError]) -> String {
-    match errors.first().map(pdbtbx::PDBError::short_description) {
-        Some("Data Block not opened") => format!(
+/// Make the message for a CIF parse error. Text without a `data_` block is
+/// usually a PDB file, so the message tells the user how to convert it.
+fn read_error(source: &str, error: cif::ParseError) -> String {
+    match error {
+        cif::ParseError::NoDataBlock => format!(
             "{source}: gdock reads mmCIF only. Convert the file first, \
              for example: gemmi convert {source} structure.cif"
         ),
-        Some(reason) => format!("{source}: cannot read the mmCIF file: {reason}"),
-        None => format!("{source}: cannot read the mmCIF file"),
+        error => format!("{source}: cannot read the mmCIF file: {error}"),
     }
 }
 
-/// Parse mmCIF and remove each HETATM record (water, ligands). The other code
-/// then reads the docking partners only. The `source` argument gives the name
-/// of the input in the error messages.
-fn parse_mmcif<R: Read>(input: R, source: &str) -> Result<pdbtbx::PDB, String> {
-    let (mut structure, _warnings) = mmcif_options()
-        .read_raw(BufReader::new(input))
-        .map_err(|errors| read_error(source, &errors))?;
-
-    structure.remove_atoms_by(pdbtbx::Atom::hetero);
-    structure.remove_empty();
-
-    Ok(structure)
+/// The `atom_site` columns that gdock reads.
+struct AtomSiteColumns {
+    group: Option<usize>,
+    id: Option<usize>,
+    element: Option<usize>,
+    name: usize,
+    altloc: Option<usize>,
+    resname: usize,
+    chain: usize,
+    resseq: usize,
+    icode: Option<usize>,
+    x: usize,
+    y: usize,
+    z: usize,
+    occupancy: Option<usize>,
+    tempfactor: Option<usize>,
+    model: Option<usize>,
 }
 
-/// Give the chains that have atoms, in the sequence of the file.
-/// `mmcif_options` keeps the first model only. These chains are therefore the
-/// chains of the first model.
-fn atom_chains(structure: &pdbtbx::PDB) -> Vec<String> {
-    structure
-        .chains()
-        .map(|chain| chain.id().to_string())
-        .collect()
+impl AtomSiteColumns {
+    /// Find the columns. The chain and the residue number come from the
+    /// `auth_*` items, so they agree with the numbers in the restraints.
+    fn find(atoms: &cif::Category, source: &str) -> Result<Self, String> {
+        let required = |items: &[&str]| {
+            items
+                .iter()
+                .find_map(|item| atoms.column(item))
+                .ok_or_else(|| format!("{source}: the atom_site category has no {} item", items[0]))
+        };
+        Ok(AtomSiteColumns {
+            group: atoms.column("group_PDB"),
+            id: atoms.column("id"),
+            element: atoms.column("type_symbol"),
+            name: required(&["label_atom_id", "auth_atom_id"])?,
+            altloc: atoms.column("label_alt_id"),
+            resname: required(&["label_comp_id", "auth_comp_id"])?,
+            chain: required(&["auth_asym_id", "label_asym_id"])?,
+            resseq: required(&["auth_seq_id", "label_seq_id"])?,
+            icode: atoms.column("pdbx_PDB_ins_code"),
+            x: required(&["Cartn_x"])?,
+            y: required(&["Cartn_y"])?,
+            z: required(&["Cartn_z"])?,
+            occupancy: atoms.column("occupancy"),
+            tempfactor: atoms.column("B_iso_or_equiv"),
+            model: atoms.column("pdbx_PDB_model_num"),
+        })
+    }
+}
+
+/// The ATOM rows of the first model. gdock docks one pose at a time, so it
+/// reads the first model only. HETATM rows (water, ligands) are not read.
+struct AtomRows<'t, 'a> {
+    columns: AtomSiteColumns,
+    rows: Vec<&'t [Option<&'a str>]>,
+}
+
+impl<'a> AtomRows<'_, 'a> {
+    fn chain(&self, row: &[Option<&'a str>]) -> &'a str {
+        row[self.columns.chain].unwrap_or("")
+    }
+
+    /// Give the chains, in the sequence of the file.
+    fn chains(&self) -> Vec<String> {
+        let mut chains: Vec<String> = Vec::new();
+        for row in &self.rows {
+            let chain = self.chain(row);
+            // The rows of one chain are usually together, so test the last
+            // chain first.
+            if chains.last().is_some_and(|c| c == chain) {
+                continue;
+            }
+            if !chains.iter().any(|c| c == chain) {
+                chains.push(chain.to_string());
+            }
+        }
+        chains
+    }
+}
+
+/// Give `None` if the block has no `atom_site` category.
+fn atom_rows<'t, 'a>(
+    block: &'t cif::Block<'a>,
+    source: &str,
+) -> Result<Option<AtomRows<'t, 'a>>, String> {
+    let Some(atoms) = block.category("atom_site") else {
+        return Ok(None);
+    };
+    let columns = AtomSiteColumns::find(atoms, source)?;
+    let model = |row: &[Option<&'a str>]| columns.model.and_then(|m| row[m]);
+    let first_model = atoms.rows().next().and_then(model);
+
+    let rows = atoms
+        .rows()
+        .filter(|row| model(row) == first_model)
+        .filter(|row| columns.group.is_none_or(|g| row[g] == Some("ATOM")))
+        .collect();
+
+    Ok(Some(AtomRows { columns, rows }))
+}
+
+/// Read a number. `what` and `row` name the value in the error.
+fn number<T: std::str::FromStr>(
+    value: Option<&str>,
+    what: &str,
+    row: usize,
+    source: &str,
+) -> Result<T, String> {
+    value.and_then(|v| v.parse().ok()).ok_or_else(|| {
+        format!(
+            "{source}: atom_site row {row}: the {what} value '{}' is not a number",
+            value.unwrap_or("?")
+        )
+    })
+}
+
+fn first_char(value: Option<&str>) -> char {
+    value.and_then(|s| s.chars().next()).unwrap_or(' ')
+}
+
+/// Make an Atom from one `atom_site` row.
+fn atom_from_row(
+    columns: &AtomSiteColumns,
+    row: &[Option<&str>],
+    index: usize,
+    source: &str,
+) -> Result<Atom, String> {
+    let optional = |column: Option<usize>| column.and_then(|c| row[c]);
+    let real = |column: Option<usize>, what: &str| -> Result<f32, String> {
+        match optional(column) {
+            None => Ok(1.0),
+            value => number(value, what, index + 1, source),
+        }
+    };
+
+    let mut atom = Atom::new();
+    atom.serial = optional(columns.id)
+        .and_then(|id| id.parse().ok())
+        .unwrap_or(index as i32 + 1);
+    atom.name = row[columns.name].unwrap_or("").to_string();
+    atom.altloc = first_char(optional(columns.altloc));
+    atom.resname = row[columns.resname].unwrap_or("").to_string();
+    atom.chainid = row[columns.chain].unwrap_or("").to_string();
+    atom.resseq = number(row[columns.resseq], "residue number", index + 1, source)?;
+    atom.icode = first_char(optional(columns.icode));
+    atom.x = number(row[columns.x], "Cartn_x", index + 1, source)?;
+    atom.y = number(row[columns.y], "Cartn_y", index + 1, source)?;
+    atom.z = number(row[columns.z], "Cartn_z", index + 1, source)?;
+    atom.occupancy = real(columns.occupancy, "occupancy")?;
+    atom.tempfactor = real(columns.tempfactor, "B_iso_or_equiv")?;
+    atom.element = match optional(columns.element) {
+        Some(element) => element.to_string(),
+        None => element_from_name(&atom.name),
+    };
+
+    assign_parameters(&mut atom);
+    Ok(atom)
+}
+
+/// Parse the text and give its first data block.
+fn first_block<'a>(content: &'a str, source: &str) -> Result<cif::Block<'a>, String> {
+    let blocks = cif::parse(content).map_err(|e| read_error(source, e))?;
+    Ok(blocks
+        .into_iter()
+        .next()
+        .expect("parse gives at least one block"))
 }
 
 /// Select the chain to read. If the caller gives no chain, and the file has
@@ -400,54 +530,6 @@ fn resolve_chain<'a>(
     }
 }
 
-/// Copy the atoms of one pdbtbx chain into a Molecule.
-fn append_chain_atoms(chain: &pdbtbx::Chain, molecule: &mut Molecule) {
-    let chainid = chain.id().chars().next().unwrap_or(' ');
-    molecule.0.reserve(chain.atom_count());
-
-    for hierarchy in chain.atoms_with_hierarchy() {
-        let (atom, conformer, residue) =
-            (hierarchy.atom(), hierarchy.conformer(), hierarchy.residue());
-
-        let mut new_atom = Atom::new();
-        new_atom.serial = atom.serial_number() as i32;
-        new_atom.name = atom.name().to_string();
-        new_atom.altloc = first_char(conformer.alternative_location());
-        new_atom.resname = conformer.name().to_string();
-        new_atom.chainid = chainid;
-        new_atom.resseq = residue.serial_number() as i16;
-        new_atom.icode = first_char(residue.insertion_code());
-        (new_atom.x, new_atom.y, new_atom.z) = atom.pos();
-        new_atom.occupancy = atom.occupancy() as f32;
-        new_atom.tempfactor = atom.b_factor() as f32;
-        new_atom.element = atom.element().map_or_else(
-            || element_from_name(&new_atom.name),
-            |e| e.symbol().to_string(),
-        );
-
-        assign_parameters(&mut new_atom);
-        molecule.0.push(new_atom);
-    }
-}
-
-fn first_char(value: Option<&str>) -> char {
-    value.and_then(|s| s.chars().next()).unwrap_or(' ')
-}
-
-/// Read one chain of the first model into a Molecule.
-fn read_molecule<R: Read>(input: R, source: &str, chain: Option<&str>) -> Result<Molecule, String> {
-    let structure = parse_mmcif(input, source)?;
-    let chains = atom_chains(&structure);
-    let wanted = resolve_chain(&chains, chain, source)?;
-
-    let mut molecule = Molecule::new();
-    if let Some(chain) = structure.chains().find(|c| c.id() == wanted) {
-        append_chain_atoms(chain, &mut molecule);
-    }
-
-    Ok(molecule)
-}
-
 /// Read one chain of the first model from mmCIF text. The `chain` argument is
 /// an `auth_asym_id` value. Give `None` if the file has one chain.
 pub fn read_structure_from_str(
@@ -455,40 +537,60 @@ pub fn read_structure_from_str(
     source: &str,
     chain: Option<&str>,
 ) -> Result<Molecule, String> {
-    read_molecule(content.as_bytes(), source, chain)
+    let block = first_block(content, source)?;
+    let Some(atoms) = atom_rows(&block, source)? else {
+        return Err(format!("{source}: the file has no ATOM records"));
+    };
+    let chains = atoms.chains();
+    let wanted = resolve_chain(&chains, chain, source)?;
+
+    let mut molecule = Molecule::new();
+    for (index, row) in atoms.rows.iter().enumerate() {
+        if atoms.chain(row) == wanted {
+            molecule
+                .0
+                .push(atom_from_row(&atoms.columns, row, index, source)?);
+        }
+    }
+    Ok(molecule)
 }
 
 /// Give the chains of the mmCIF text that have ATOM records.
 pub fn list_chains_from_str(content: &str, source: &str) -> Result<Vec<String>, String> {
-    Ok(atom_chains(&parse_mmcif(content.as_bytes(), source)?))
+    let block = first_block(content, source)?;
+    Ok(atom_rows(&block, source)?.map_or_else(Vec::new, |atoms| atoms.chains()))
 }
 
-/// Open an mmCIF file. The reader decompresses a `.gz` file during the read.
-/// The full file is then not in the memory two times. This function is not
-/// available on wasm32.
+/// Read an mmCIF file into the memory. The reader decompresses a `.gz` file.
+/// This function is not available on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
-fn open_mmcif(path: &str) -> Result<Box<dyn Read>, String> {
+fn read_mmcif(path: &str) -> Result<String, String> {
     let file = File::open(path).map_err(|e| format!("{path}: cannot open the file: {e}"))?;
-
-    if path.ends_with(".gz") {
-        Ok(Box::new(flate2::read::GzDecoder::new(file)))
+    let mut reader: Box<dyn Read> = if path.ends_with(".gz") {
+        Box::new(flate2::read::GzDecoder::new(file))
     } else {
-        Ok(Box::new(file))
-    }
+        Box::new(file)
+    };
+
+    let mut content = String::new();
+    reader
+        .read_to_string(&mut content)
+        .map_err(|e| format!("{path}: cannot read the file: {e}"))?;
+    Ok(content)
 }
 
 /// Read one chain from an mmCIF file (`.cif` or `.cif.gz`). This function is
 /// not available on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_structure(path: &str, chain: Option<&str>) -> Result<Molecule, String> {
-    read_molecule(open_mmcif(path)?, path, chain)
+    read_structure_from_str(&read_mmcif(path)?, path, chain)
 }
 
 /// Give the chains of an mmCIF file that have ATOM records. This function is
 /// not available on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn list_chains(path: &str) -> Result<Vec<String>, String> {
-    Ok(atom_chains(&parse_mmcif(open_mmcif(path)?, path)?))
+    list_chains_from_str(&read_mmcif(path)?, path)
 }
 
 /// Combine receptor and ligand atoms into a single Molecule.
@@ -568,7 +670,7 @@ mod tests {
             name: "CA".to_string(),
             altloc: ' ',
             resname: "ALA".to_string(),
-            chainid: 'A',
+            chainid: "A".to_string(),
             resseq: 1,
             icode: ' ',
             x,
@@ -761,7 +863,7 @@ mod tests {
 
         assert_eq!(atom.name, "N");
         assert_eq!(atom.resname, "LEU");
-        assert_eq!(atom.chainid, 'A');
+        assert_eq!(atom.chainid, "A");
         assert_eq!(atom.resseq, 929);
         assert_eq!(atom.element, "N");
         assert!((atom.x - 26.117).abs() < 1e-6);
@@ -830,6 +932,68 @@ mod tests {
     fn list_chains_reports_the_atom_chains() {
         assert_eq!(list_chains("data/2oob.cif").unwrap(), vec!["A", "B"]);
         assert_eq!(list_chains("data/1l2y.cif").unwrap(), vec!["A"]);
+    }
+
+    #[test]
+    fn the_reader_sees_each_model_of_an_ensemble() {
+        // pdbtbx 0.12 refused this file, because the atom ids continue across
+        // the models. read_structure still reads the first model only.
+        let text = std::fs::read_to_string("data/1l2y.cif").unwrap();
+        let blocks = cif::parse(&text).unwrap();
+        let atoms = blocks[0].category("atom_site").unwrap();
+        let model = atoms.column("pdbx_PDB_model_num").unwrap();
+
+        let models: HashSet<_> = atoms.rows().map(|row| row[model]).collect();
+        assert_eq!(models.len(), 38);
+        assert_eq!(atoms.row_count(), 38 * 304);
+    }
+
+    #[test]
+    fn read_structure_reads_a_gzip_file() {
+        use std::io::Write;
+
+        let dir = crate::utils::get_unique_tempdir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("2oob.cif.gz");
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder
+            .write_all(&std::fs::read("data/2oob.cif").unwrap())
+            .unwrap();
+        std::fs::write(&path, encoder.finish().unwrap()).unwrap();
+
+        let molecule = read_structure(path.to_str().unwrap(), Some("B"));
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(molecule.unwrap().0.len(), 574);
+    }
+
+    #[test]
+    fn read_structure_reports_a_missing_item() {
+        let text = "data_x\nloop_\n_atom_site.id\n_atom_site.Cartn_x\n1 1.0\n";
+        let error = read_structure_from_str(text, "x.cif", None).unwrap_err();
+
+        assert!(error.contains("no label_atom_id item"), "{error}");
+    }
+
+    #[test]
+    fn read_structure_reports_a_value_that_is_not_a_number() {
+        let text = "data_x\nloop_\n_atom_site.group_PDB\n_atom_site.label_atom_id\n\
+                    _atom_site.label_comp_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n\
+                    _atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n\
+                    ATOM CA ALA A 1 1.0 abc 3.0\n";
+        let error = read_structure_from_str(text, "x.cif", None).unwrap_err();
+
+        assert!(error.contains("row 1"), "{error}");
+        assert!(error.contains("Cartn_y value 'abc'"), "{error}");
+    }
+
+    #[test]
+    fn read_structure_reports_a_cif_syntax_error() {
+        let error = read_structure_from_str("data_x\n_t.a 'open\n", "x.cif", None).unwrap_err();
+
+        assert!(
+            error.contains("x.cif: cannot read the mmCIF file: line 2"),
+            "{error}"
+        );
     }
 
     #[test]

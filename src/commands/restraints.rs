@@ -142,7 +142,7 @@ mod tests {
                 name: "CA".to_string(),
                 altloc: ' ',
                 resname: "ALA".to_string(),
-                chainid: 'A',
+                chainid: "A".to_string(),
                 resseq,
                 icode: ' ',
                 x,

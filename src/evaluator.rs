@@ -18,10 +18,10 @@ pub struct Evaluator {
 
 #[derive(PartialEq, Debug, Hash, Eq, Clone)]
 struct Contact {
-    chain_i: char,
+    chain_i: String,
     res_i: i16,
     atom_i: String,
-    chain_j: char,
+    chain_j: String,
     res_j: i16,
     atom_j: String,
 }
@@ -154,10 +154,10 @@ fn calculate_contacts(
             let distance = atom.distance_to(ref_atom);
             if distance <= 5.0 {
                 let c = Contact {
-                    chain_i: atom.chainid,
+                    chain_i: atom.chainid.clone(),
                     res_i: atom.resseq,
                     atom_i: atom.name.to_string(),
-                    chain_j: ref_atom.chainid,
+                    chain_j: ref_atom.chainid.clone(),
                     res_j: ref_atom.resseq,
                     atom_j: ref_atom.name.to_string(),
                 };
@@ -236,13 +236,13 @@ pub fn calculate_clashes(
 mod tests {
     use super::*;
 
-    fn create_test_atom(x: f64, y: f64, z: f64, resseq: i16, chainid: char) -> structure::Atom {
+    fn create_test_atom(x: f64, y: f64, z: f64, resseq: i16, chainid: &str) -> structure::Atom {
         structure::Atom {
             serial: 1,
             name: "CA".to_string(),
             altloc: ' ',
             resname: "ALA".to_string(),
-            chainid,
+            chainid: chainid.to_string(),
             resseq,
             icode: ' ',
             x,
@@ -263,19 +263,19 @@ mod tests {
     #[test]
     fn test_contact_equality() {
         let contact1 = Contact {
-            chain_i: 'A',
+            chain_i: "A".to_string(),
             res_i: 1,
             atom_i: "CA".to_string(),
-            chain_j: 'B',
+            chain_j: "B".to_string(),
             res_j: 10,
             atom_j: "CA".to_string(),
         };
 
         let contact2 = Contact {
-            chain_i: 'A',
+            chain_i: "A".to_string(),
             res_i: 1,
             atom_i: "CA".to_string(),
-            chain_j: 'B',
+            chain_j: "B".to_string(),
             res_j: 10,
             atom_j: "CA".to_string(),
         };
@@ -322,10 +322,10 @@ mod tests {
     #[test]
     fn test_calculate_contacts_within_distance() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(3.0, 0.0, 0.0, 10, 'B')); // Within 5.0Å
+        ligand.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B")); // Within 5.0Å
 
         let contacts = calculate_contacts(&receptor, &ligand);
 
@@ -337,10 +337,10 @@ mod tests {
     #[test]
     fn test_calculate_contacts_beyond_distance() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(10.0, 0.0, 0.0, 10, 'B')); // Beyond 5.0Å
+        ligand.0.push(create_test_atom(10.0, 0.0, 0.0, 10, "B")); // Beyond 5.0Å
 
         let contacts = calculate_contacts(&receptor, &ligand);
 
@@ -350,12 +350,12 @@ mod tests {
     #[test]
     fn test_calculate_interface() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 2, 'A'));
-        receptor.0.push(create_test_atom(20.0, 0.0, 0.0, 3, 'A')); // Far away
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 2, "A"));
+        receptor.0.push(create_test_atom(20.0, 0.0, 0.0, 3, "A")); // Far away
 
         let mut reference = structure::Molecule::new();
-        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, 'B')); // Close to res 1 and 2
+        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B")); // Close to res 1 and 2
 
         let (receptor_interface, reference_interface) = calculate_interface(&receptor, &reference);
 
@@ -371,10 +371,10 @@ mod tests {
     #[test]
     fn test_evaluator_creation() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut reference = structure::Molecule::new();
-        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, 'B'));
+        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B"));
 
         let evaluator = Evaluator::new(receptor, reference);
 
@@ -385,10 +385,10 @@ mod tests {
     #[test]
     fn test_calc_rmsd_identical() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut reference = structure::Molecule::new();
-        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, 'B'));
+        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B"));
 
         let evaluator = Evaluator::new(receptor, reference.clone());
 
@@ -400,15 +400,15 @@ mod tests {
     #[test]
     fn test_calc_rmsd_different() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut reference = structure::Molecule::new();
-        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, 'B'));
+        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B"));
 
         let evaluator = Evaluator::new(receptor, reference);
 
         let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(6.0, 0.0, 0.0, 10, 'B')); // 3Å away from reference
+        ligand.0.push(create_test_atom(6.0, 0.0, 0.0, 10, "B")); // 3Å away from reference
 
         let rmsd = evaluator.calc_rmsd(&ligand);
         // RMSD calculation: sqrt(sum_of_distances / n)
@@ -422,10 +422,10 @@ mod tests {
     #[test]
     fn test_calc_fnat_perfect() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut reference = structure::Molecule::new();
-        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, 'B'));
+        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B"));
 
         let evaluator = Evaluator::new(receptor, reference.clone());
 
@@ -437,15 +437,15 @@ mod tests {
     #[test]
     fn test_calc_fnat_no_contacts() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut reference = structure::Molecule::new();
-        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, 'B'));
+        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B"));
 
         let evaluator = Evaluator::new(receptor, reference);
 
         let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(20.0, 0.0, 0.0, 10, 'B')); // Far away - no contacts
+        ligand.0.push(create_test_atom(20.0, 0.0, 0.0, 10, "B")); // Far away - no contacts
 
         let fnat = evaluator.calc_fnat(&ligand);
         assert_eq!(fnat, 0.0, "FNAT should be 0.0 for no contacts");
@@ -454,10 +454,10 @@ mod tests {
     #[test]
     fn test_calc_metrics_complete() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut reference = structure::Molecule::new();
-        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, 'B'));
+        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B"));
 
         let evaluator = Evaluator::new(receptor, reference.clone());
 
@@ -475,10 +475,10 @@ mod tests {
     #[test]
     fn test_dockq_calculation() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut reference = structure::Molecule::new();
-        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, 'B'));
+        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B"));
 
         let evaluator = Evaluator::new(receptor, reference.clone());
 
@@ -495,10 +495,10 @@ mod tests {
     #[test]
     fn test_calculate_clashes_no_clash() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(3.0, 0.0, 0.0, 10, 'B')); // 3Å apart - in interface but no clash
+        ligand.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B")); // 3Å apart - in interface but no clash
 
         let result = calculate_clashes(&receptor, &ligand);
 
@@ -510,10 +510,10 @@ mod tests {
     #[test]
     fn test_calculate_clashes_with_clash() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(1.5, 0.0, 0.0, 10, 'B')); // 1.5Å apart - clash!
+        ligand.0.push(create_test_atom(1.5, 0.0, 0.0, 10, "B")); // 1.5Å apart - clash!
 
         let result = calculate_clashes(&receptor, &ligand);
 
@@ -525,12 +525,12 @@ mod tests {
     #[test]
     fn test_calculate_clashes_mixed() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
-        receptor.0.push(create_test_atom(0.0, 4.0, 0.0, 2, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
+        receptor.0.push(create_test_atom(0.0, 4.0, 0.0, 2, "A"));
 
         let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(1.0, 0.0, 0.0, 10, 'B')); // 1Å from atom 1 (clash), ~4.1Å from atom 2 (interface)
-        ligand.0.push(create_test_atom(0.0, 1.0, 0.0, 11, 'B')); // 1Å from atom 1 (clash), 3Å from atom 2 (interface)
+        ligand.0.push(create_test_atom(1.0, 0.0, 0.0, 10, "B")); // 1Å from atom 1 (clash), ~4.1Å from atom 2 (interface)
+        ligand.0.push(create_test_atom(0.0, 1.0, 0.0, 11, "B")); // 1Å from atom 1 (clash), 3Å from atom 2 (interface)
 
         let result = calculate_clashes(&receptor, &ligand);
 
@@ -544,10 +544,10 @@ mod tests {
     #[test]
     fn test_calculate_clashes_no_interface() {
         let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(10.0, 0.0, 0.0, 10, 'B')); // 10Å apart - not in interface
+        ligand.0.push(create_test_atom(10.0, 0.0, 0.0, 10, "B")); // 10Å apart - not in interface
 
         let result = calculate_clashes(&receptor, &ligand);
 

@@ -248,14 +248,14 @@ mod tests {
         y: f64,
         z: f64,
         resseq: i16,
-        chainid: char,
+        chainid: &str,
     ) -> crate::structure::Atom {
         crate::structure::Atom {
             serial: 1,
             name: "CA".to_string(),
             altloc: ' ',
             resname: "ALA".to_string(),
-            chainid,
+            chainid: chainid.to_string(),
             resseq,
             icode: ' ',
             x,
@@ -280,10 +280,10 @@ mod tests {
             .collect();
 
         let mut receptor = Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, 'A'));
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "A"));
 
         let mut ligand = Molecule::new();
-        ligand.0.push(create_test_atom(5.0, 0.0, 0.0, 10, 'B'));
+        ligand.0.push(create_test_atom(5.0, 0.0, 0.0, 10, "B"));
 
         let reference = ligand.clone();
 

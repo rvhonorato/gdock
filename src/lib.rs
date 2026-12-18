@@ -1,5 +1,6 @@
 pub mod api;
 pub mod chromosome;
+pub mod cif;
 pub mod clustering;
 pub mod constants;
 pub mod evaluator;

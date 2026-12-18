@@ -146,7 +146,7 @@ mod tests {
             name: name.to_string(),
             altloc: ' ',
             resname: "ALA".to_string(),
-            chainid: 'A',
+            chainid: "A".to_string(),
             resseq: 1,
             icode: ' ',
             x,

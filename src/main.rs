@@ -92,6 +92,14 @@ fn main() {
         .help("Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)")
         .required(true);
 
+    let reference_arg = clap::Arg::new("reference")
+        .long("reference")
+        .value_name("FILE:REC_CHAIN:LIG_CHAIN")
+        .help(
+            "Reference mmCIF complex for the DockQ metrics, with the \
+             chain of each partner (for example 2oob.cif:A:B)",
+        );
+
     // Weight arguments (shared by run and score)
     let weight_args = [
         clap::Arg::new("w_vdw")
@@ -138,15 +146,7 @@ fn main() {
                         .help("Comma-separated restraint pairs receptor:ligand (e.g., 10:45,15:50)")
                         .required(true),
                 )
-                .arg(
-                    clap::Arg::new("reference")
-                        .long("reference")
-                        .value_name("FILE:REC_CHAIN:LIG_CHAIN")
-                        .help(
-                            "Reference mmCIF complex for the DockQ metrics, with the \
-                             chain of each partner (for example 2oob.cif:A:B)",
-                        ),
-                )
+                .arg(reference_arg.clone())
                 .arg(
                     clap::Arg::new("debug")
                         .long("debug")
@@ -200,15 +200,7 @@ fn main() {
                         .value_name("PAIRS")
                         .help("Comma-separated restraint pairs receptor:ligand (optional)"),
                 )
-                .arg(
-                    clap::Arg::new("reference")
-                        .long("reference")
-                        .value_name("FILE:REC_CHAIN:LIG_CHAIN")
-                        .help(
-                            "Reference mmCIF complex for the DockQ metrics, with the \
-                             chain of each partner (for example 2oob.cif:A:B)",
-                        ),
-                )
+                .arg(reference_arg.clone())
                 .args(weight_args),
         )
         .subcommand(

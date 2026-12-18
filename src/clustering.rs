@@ -52,7 +52,7 @@ struct Element {
 }
 
 /// Type alias for residue coordinate map (chain, resseq) -> list of (x, y, z) coordinates
-type ResidueCoordMap = HashMap<(char, i16), Vec<(f64, f64, f64)>>;
+type ResidueCoordMap<'a> = HashMap<(&'a str, i16), Vec<(f64, f64, f64)>>;
 
 /// Calculate inter-chain contacts for a structure.
 ///
@@ -71,7 +71,7 @@ pub fn calculate_contacts(molecule: &Molecule, contact_distance: f64) -> HashSet
         }
 
         residues
-            .entry((atom.chainid, atom.resseq))
+            .entry((atom.chainid.as_str(), atom.resseq))
             .or_default()
             .push((atom.x, atom.y, atom.z));
     }
