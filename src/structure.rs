@@ -1,14 +1,16 @@
 use crate::constants;
 use crate::toppar;
 
+use pdbtbx::{ContainsAtomConformer, ContainsAtomConformerResidue};
 use std::collections::HashSet;
+use std::io::{BufReader, Read};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
 #[cfg(not(target_arch = "wasm32"))]
-use std::io::{BufRead, BufReader};
+use std::io::BufRead;
 
 #[derive(Debug, Clone)]
 pub struct Model(pub Vec<Molecule>);
@@ -257,10 +259,22 @@ fn process_atom_line(line: &str) -> Option<Atom> {
 
     // If element is not specified, infer from atom name
     if atom.element.is_empty() {
-        atom.element = atom.name.chars().next().unwrap_or(' ').to_string();
+        atom.element = element_from_name(&atom.name);
     }
 
-    // Set VDW radius based on element
+    assign_parameters(&mut atom);
+
+    Some(atom)
+}
+
+/// Get the element from the atom name. Use the first character of the name.
+fn element_from_name(name: &str) -> String {
+    name.chars().next().unwrap_or(' ').to_string()
+}
+
+/// Set the VDW radius and the force field parameters of an atom. The caller
+/// must fill `element`, `resname` and `name` first.
+fn assign_parameters(atom: &mut Atom) {
     atom.vdw_radius = match atom.element.trim() {
         "H" => constants::HYDROGEN_RADIUS,
         "C" => constants::CARBON_RADIUS,
@@ -269,7 +283,6 @@ fn process_atom_line(line: &str) -> Option<Atom> {
         _ => 1.0,
     };
 
-    // Get force field parameters from topology
     let atom_type = toppar::get_atom(atom.resname.as_str(), atom.name.as_str());
 
     if let Some(v) = atom_type {
@@ -279,8 +292,6 @@ fn process_atom_line(line: &str) -> Option<Atom> {
         atom.rmin2_1_4 = toppar::get_rmin2_1_4(v).unwrap_or(0.0);
         atom.charge = toppar::get_charge(v).unwrap_or(0.0);
     }
-
-    Some(atom)
 }
 
 /// Parse PDB lines from any iterator whose items can be viewed as `&str`.
@@ -321,6 +332,172 @@ pub fn read_pdb_from_str(content: &str) -> Model {
 pub fn read_pdb(pdb_file: &str) -> Model {
     let file = File::open(pdb_file).expect("Cannot open file");
     parse_lines(BufReader::new(file).lines().map_while(Result::ok))
+}
+
+/// Set how gdock reads mmCIF. gdock reads the first model only, because it
+/// docks one pose at a time. pdbtbx also refuses a file with more than one
+/// model. Read the note about pdbtbx in Cargo.toml.
+fn mmcif_options() -> pdbtbx::ReadOptions {
+    let mut options = pdbtbx::ReadOptions::default();
+    options
+        .set_format(pdbtbx::Format::Mmcif)
+        .set_level(pdbtbx::StrictnessLevel::Loose)
+        .set_only_first_model(true);
+    options
+}
+
+/// Make one message from the pdbtbx errors. pdbtbx gives the error
+/// "Data Block not opened" for input that is not CIF. For the user, this
+/// error means a wrong file format.
+fn read_error(source: &str, errors: &[pdbtbx::PDBError]) -> String {
+    match errors.first().map(pdbtbx::PDBError::short_description) {
+        Some("Data Block not opened") => format!(
+            "{source}: gdock reads mmCIF only. Convert the file first, \
+             for example: gemmi convert {source} structure.cif"
+        ),
+        Some(reason) => format!("{source}: cannot read the mmCIF file: {reason}"),
+        None => format!("{source}: cannot read the mmCIF file"),
+    }
+}
+
+/// Parse mmCIF and remove each HETATM record (water, ligands). The other code
+/// then reads the docking partners only. The `source` argument gives the name
+/// of the input in the error messages.
+fn parse_mmcif<R: Read>(input: R, source: &str) -> Result<pdbtbx::PDB, String> {
+    let (mut structure, _warnings) = mmcif_options()
+        .read_raw(BufReader::new(input))
+        .map_err(|errors| read_error(source, &errors))?;
+
+    structure.remove_atoms_by(pdbtbx::Atom::hetero);
+    structure.remove_empty();
+
+    Ok(structure)
+}
+
+/// Give the chains that have atoms, in the sequence of the file.
+/// `mmcif_options` keeps the first model only. These chains are therefore the
+/// chains of the first model.
+fn atom_chains(structure: &pdbtbx::PDB) -> Vec<String> {
+    structure
+        .chains()
+        .map(|chain| chain.id().to_string())
+        .collect()
+}
+
+/// Select the chain to read. If the caller gives no chain, and the file has
+/// one chain, use that chain. In each other condition, give an error. The
+/// error shows the chains of the file.
+fn resolve_chain<'a>(
+    chains: &'a [String],
+    chain: Option<&'a str>,
+    source: &str,
+) -> Result<&'a str, String> {
+    match chain {
+        _ if chains.is_empty() => Err(format!("{source}: the file has no ATOM records")),
+        Some(wanted) if chains.iter().any(|c| c == wanted) => Ok(wanted),
+        Some(wanted) => Err(format!(
+            "{source}: the file has no chain '{wanted}'. It has these chains: {}",
+            chains.join(", ")
+        )),
+        None if chains.len() == 1 => Ok(&chains[0]),
+        None => Err(format!(
+            "{source}: the file has more than one chain ({}). Give one chain, \
+             for example {source}:{}",
+            chains.join(", "),
+            chains[0]
+        )),
+    }
+}
+
+/// Copy the atoms of one pdbtbx chain into a Molecule.
+fn append_chain_atoms(chain: &pdbtbx::Chain, molecule: &mut Molecule) {
+    let chainid = chain.id().chars().next().unwrap_or(' ');
+    molecule.0.reserve(chain.atom_count());
+
+    for hierarchy in chain.atoms_with_hierarchy() {
+        let (atom, conformer, residue) =
+            (hierarchy.atom(), hierarchy.conformer(), hierarchy.residue());
+
+        let mut new_atom = Atom::new();
+        new_atom.serial = atom.serial_number() as i32;
+        new_atom.name = atom.name().to_string();
+        new_atom.altloc = first_char(conformer.alternative_location());
+        new_atom.resname = conformer.name().to_string();
+        new_atom.chainid = chainid;
+        new_atom.resseq = residue.serial_number() as i16;
+        new_atom.icode = first_char(residue.insertion_code());
+        (new_atom.x, new_atom.y, new_atom.z) = atom.pos();
+        new_atom.occupancy = atom.occupancy() as f32;
+        new_atom.tempfactor = atom.b_factor() as f32;
+        new_atom.element = atom.element().map_or_else(
+            || element_from_name(&new_atom.name),
+            |e| e.symbol().to_string(),
+        );
+
+        assign_parameters(&mut new_atom);
+        molecule.0.push(new_atom);
+    }
+}
+
+fn first_char(value: Option<&str>) -> char {
+    value.and_then(|s| s.chars().next()).unwrap_or(' ')
+}
+
+/// Read one chain of the first model into a Molecule.
+fn read_molecule<R: Read>(input: R, source: &str, chain: Option<&str>) -> Result<Molecule, String> {
+    let structure = parse_mmcif(input, source)?;
+    let chains = atom_chains(&structure);
+    let wanted = resolve_chain(&chains, chain, source)?;
+
+    let mut molecule = Molecule::new();
+    if let Some(chain) = structure.chains().find(|c| c.id() == wanted) {
+        append_chain_atoms(chain, &mut molecule);
+    }
+
+    Ok(molecule)
+}
+
+/// Read one chain of the first model from mmCIF text. The `chain` argument is
+/// an `auth_asym_id` value. Give `None` if the file has one chain.
+pub fn read_structure_from_str(
+    content: &str,
+    source: &str,
+    chain: Option<&str>,
+) -> Result<Molecule, String> {
+    read_molecule(content.as_bytes(), source, chain)
+}
+
+/// Give the chains of the mmCIF text that have ATOM records.
+pub fn list_chains_from_str(content: &str, source: &str) -> Result<Vec<String>, String> {
+    Ok(atom_chains(&parse_mmcif(content.as_bytes(), source)?))
+}
+
+/// Open an mmCIF file. The reader decompresses a `.gz` file during the read.
+/// The full file is then not in the memory two times. This function is not
+/// available on wasm32.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_mmcif(path: &str) -> Result<Box<dyn Read>, String> {
+    let file = File::open(path).map_err(|e| format!("{path}: cannot open the file: {e}"))?;
+
+    if path.ends_with(".gz") {
+        Ok(Box::new(flate2::read::GzDecoder::new(file)))
+    } else {
+        Ok(Box::new(file))
+    }
+}
+
+/// Read one chain from an mmCIF file (`.cif` or `.cif.gz`). This function is
+/// not available on wasm32.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_structure(path: &str, chain: Option<&str>) -> Result<Molecule, String> {
+    read_molecule(open_mmcif(path)?, path, chain)
+}
+
+/// Give the chains of an mmCIF file that have ATOM records. This function is
+/// not available on wasm32.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn list_chains(path: &str) -> Result<Vec<String>, String> {
+    Ok(atom_chains(&parse_mmcif(open_mmcif(path)?, path)?))
 }
 
 /// Combine receptor and ligand atoms into a single Molecule.
@@ -677,5 +854,101 @@ mod tests {
         );
 
         println!("Reference complex file has {} atoms", model.0[0].0.len());
+    }
+
+    #[test]
+    fn read_structure_selects_one_chain() {
+        // 2oob.cif also has 134 HETATM records in the chains A and B. The
+        // reader removes them and keeps the 924 ATOM records of the partners.
+        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+
+        assert_eq!(receptor.0.len(), 350);
+        assert_eq!(ligand.0.len(), 574);
+    }
+
+    #[test]
+    fn read_structure_keeps_atom_fields() {
+        let molecule = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let atom = &molecule.0[0];
+
+        assert_eq!(atom.name, "N");
+        assert_eq!(atom.resname, "LEU");
+        assert_eq!(atom.chainid, 'A');
+        assert_eq!(atom.resseq, 929);
+        assert_eq!(atom.element, "N");
+        assert!((atom.x - 26.117).abs() < 1e-6);
+        assert!((atom.y - (-5.693)).abs() < 1e-6);
+        assert!((atom.z - 15.769).abs() < 1e-6);
+        assert!((atom.occupancy - 1.0).abs() < 1e-6);
+        assert!((atom.tempfactor - 29.81).abs() < 1e-4);
+
+        // The force field parameters come from the topology, not the file.
+        assert!(atom.epsilon != 0.0, "epsilon should be set from toppar");
+        assert!(
+            (atom.vdw_radius - constants::NITROGEN_RADIUS).abs() < 1e-6,
+            "nitrogen should get the nitrogen radius"
+        );
+    }
+
+    #[test]
+    fn read_structure_takes_only_the_first_model() {
+        // 1l2y is an NMR file with 38 models. Each model has 304 atoms.
+        let molecule = read_structure("data/1l2y.cif", None).unwrap();
+
+        assert_eq!(molecule.0.len(), 304);
+    }
+
+    #[test]
+    fn read_structure_takes_the_only_chain_without_a_name() {
+        let molecule = read_structure("data/1h59_A.cif", None).unwrap();
+
+        assert_eq!(molecule.0.len(), 424);
+    }
+
+    #[test]
+    fn read_structure_rejects_an_unknown_chain() {
+        let error = read_structure("data/2oob.cif", Some("Z")).unwrap_err();
+
+        assert!(error.contains("no chain 'Z'"), "{error}");
+        assert!(error.contains("A, B"), "{error}");
+    }
+
+    #[test]
+    fn read_structure_needs_a_chain_when_the_file_has_several() {
+        let error = read_structure("data/2oob.cif", None).unwrap_err();
+
+        assert!(error.contains("more than one chain"), "{error}");
+        assert!(error.contains("data/2oob.cif:A"), "{error}");
+    }
+
+    #[test]
+    fn read_structure_rejects_a_pdb_file_name() {
+        let error = read_structure("data/2oob_A.pdb", None).unwrap_err();
+
+        assert!(error.contains("mmCIF only"), "{error}");
+        assert!(error.contains("gemmi convert"), "{error}");
+    }
+
+    #[test]
+    fn read_structure_rejects_text_that_is_not_mmcif() {
+        let pdb =
+            "ATOM      1  N   LEU A 929      26.117  -5.693  15.769  1.00 29.81           N\n";
+        let error = read_structure_from_str(pdb, "receptor.pdb", None).unwrap_err();
+
+        assert!(error.contains("mmCIF only"), "{error}");
+    }
+
+    #[test]
+    fn list_chains_reports_the_atom_chains() {
+        assert_eq!(list_chains("data/2oob.cif").unwrap(), vec!["A", "B"]);
+        assert_eq!(list_chains("data/1l2y.cif").unwrap(), vec!["A"]);
+    }
+
+    #[test]
+    fn read_structure_reports_a_missing_file() {
+        let error = read_structure("data/does_not_exist.cif", None).unwrap_err();
+
+        assert!(error.contains("cannot open the file"), "{error}");
     }
 }
