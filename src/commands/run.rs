@@ -20,7 +20,6 @@ pub struct RunConfig {
     pub weights: EnergyWeights,
     pub debug_mode: bool,
     pub output_dir: Option<String>,
-    pub epoch: bool,
 }
 
 pub fn run(config: RunConfig) {
@@ -32,7 +31,6 @@ pub fn run(config: RunConfig) {
         weights,
         debug_mode,
         output_dir,
-        epoch,
     } = config;
     const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -70,24 +68,17 @@ pub fn run(config: RunConfig) {
         None => PathBuf::from("."),
     };
 
-    let epoch_writer = if epoch {
-        Some(reporting::EpochWriter::create(&out_dir, eval.is_some()))
-    } else {
-        None
-    };
-
     let params = DockParams {
         weights,
         ..DockParams::default()
     };
-    let dock_run = evolve(
+    let (dock_run, individuals) = evolve(
         receptor,
         ligand,
         &restraint_pairs,
         &params,
         eval.as_ref(),
         debug_mode,
-        epoch_writer,
     );
 
     reporting::clustering(dock_run.entries().len());
@@ -112,17 +103,16 @@ pub fn run(config: RunConfig) {
     let path = out_dir.join("output.cif");
     fs::write(
         &path,
-        output::to_cif(&run_info, &dock_run.receptor, &decoys),
+        output::to_cif(&run_info, &dock_run.receptor, &decoys, &individuals),
     )
     .expect("Failed to write output.cif");
 
-    let epoch_path = out_dir.join("epoch.tsv.gz");
-    reporting::summary(decoys.len(), &path, epoch.then_some(epoch_path.as_path()));
+    reporting::summary(decoys.len(), individuals.len(), &path);
     reporting::done();
 }
 
-/// Run the docking with live progress. With `epoch_writer`, also write the
-/// trace of each generation.
+/// Run the docking with live progress. Also give each individual of each
+/// generation, for `_gdock_individual`.
 fn evolve(
     receptor: Molecule,
     ligand: Molecule,
@@ -130,22 +120,18 @@ fn evolve(
     params: &DockParams,
     eval: Option<&evaluator::Evaluator>,
     debug_mode: bool,
-    mut epoch_writer: Option<reporting::EpochWriter>,
-) -> DockRun {
+) -> (DockRun, Vec<output::Individual>) {
     let progress = reporting::new_progress_bar(params.max_generations);
     reporting::evolution_start(params.max_generations, params.population_size);
 
     // debug mode fits against DockQ instead of the energy score
     let debug_evaluator = if debug_mode { eval.cloned() } else { None };
 
+    let mut individuals =
+        Vec::with_capacity(((params.max_generations + 1) * params.population_size) as usize);
+
     let on_generation = |gen: u64, pop: &population::Population| {
         let metric_vec = eval.map(|e| pop.eval_metrics(e));
-
-        if let Some(w) = epoch_writer.as_mut() {
-            for (i, chr) in pop.chromosomes.iter().enumerate() {
-                w.write_row(gen, i, chr, metric_vec.as_ref().map(|m| &m[i]));
-            }
-        }
 
         let best_idx = pop
             .chromosomes
@@ -171,6 +157,8 @@ fn evolve(
             ),
         };
         progress.set_message(message);
+
+        individuals.extend(output::individuals(gen, pop, metric_vec));
     };
 
     let dock_run = api::dock_with(
@@ -182,15 +170,11 @@ fn evolve(
         on_generation,
     );
 
-    if let Some(w) = epoch_writer {
-        w.finish();
-    }
-
     reporting::finish_progress(
         &progress,
         dock_run.generations_run,
         dock_run.converged_early,
     );
 
-    dock_run
+    (dock_run, individuals)
 }

@@ -23,7 +23,9 @@ pub struct GaResult {
 /// Run the genetic algorithm evolution loop.
 ///
 /// `on_generation` is called once per generation **after** fitness evaluation and
-/// Hall-of-Fame update, but **before** the early-stopping check. This lets callers
+/// Hall-of-Fame update, but **before** the early-stopping check. It is also
+/// called for the final population, so each Hall-of-Fame entry comes from a
+/// population that the caller saw. This lets callers
 /// (e.g. the CLI) display per-generation progress without duplicating the core loop
 /// logic. Pass `|_, _| {}` when no reporting is needed.
 pub fn run_ga<F>(
@@ -44,7 +46,7 @@ where
 
     while generation_count < max_generations {
         pop.eval_fitness();
-        hall_of_fame.add_from_population(&pop.chromosomes);
+        hall_of_fame.add_from_population(&pop.chromosomes, generation_count);
 
         let best_fitness = pop.get_min_fittest().fitness;
 
@@ -77,7 +79,10 @@ where
     // Skipped on early-stop: the last loop iteration already evaluated and added to HoF.
     if !converged_early {
         pop.eval_fitness();
-        hall_of_fame.add_from_population(&pop.chromosomes);
+        hall_of_fame.add_from_population(&pop.chromosomes, generation_count);
+        // The Hall of Fame can now hold decoys of this population, so the
+        // caller must see it too.
+        on_generation(generation_count, &pop);
     }
 
     GaResult {
@@ -262,5 +267,29 @@ mod tests {
             result.hall_of_fame.len() <= HALL_OF_FAME_MAX_SIZE,
             "HoF should not exceed HALL_OF_FAME_MAX_SIZE"
         );
+    }
+
+    #[test]
+    fn each_hof_entry_comes_from_a_population_that_the_caller_saw() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
+        let mut seen = std::collections::HashMap::new();
+        let result = run_ga(
+            minimal_population(10),
+            &mut rng,
+            5,
+            HALL_OF_FAME_MAX_SIZE,
+            |gen, pop| {
+                for (i, c) in pop.chromosomes.iter().enumerate() {
+                    seen.insert((gen, i), c.genes.clone());
+                }
+            },
+        );
+
+        // The run did not stop early, so it also evaluated a final population.
+        assert!(!result.converged_early);
+        assert!(seen.contains_key(&(result.generations_run, 0)));
+        for entry in result.hall_of_fame.entries() {
+            assert_eq!(seen[&(entry.generation, entry.individual)], entry.genes);
+        }
     }
 }

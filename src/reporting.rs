@@ -1,15 +1,9 @@
-//! Run-output formatting: the terminal display and the epoch trace
-//! (`epoch.tsv.gz`).
+//! Run-output formatting for the terminal.
 
 use colored::*;
-use flate2::write::GzEncoder;
-use flate2::Compression;
 use indicatif::{ProgressBar, ProgressStyle};
-use std::fs::File;
-use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use crate::chromosome::Chromosome;
 use crate::constants::{EnergyWeights, CONVERGENCE_THRESHOLD, CONVERGENCE_WINDOW};
 use crate::evaluator::Metrics;
 use crate::output::Decoy;
@@ -190,10 +184,6 @@ pub(crate) fn clustering(hof_len: usize) {
     );
 }
 
-pub(crate) fn saved_file(path: &Path) {
-    println!("  {} {}", "✓".green(), path.display());
-}
-
 /// Show the decoys as a table. The model number is the position in `decoys`.
 pub(crate) fn model_table(decoys: &[Decoy], has_score: bool) {
     let has_dockq = decoys.iter().any(|d| d.metrics.is_some());
@@ -230,102 +220,17 @@ pub(crate) fn model_table(decoys: &[Decoy], has_score: bool) {
     }
 }
 
-/// Show where the output is. `epoch` is the path of the epoch trace, if the
-/// run wrote one.
-pub(crate) fn summary(n_models: usize, path: &Path, epoch: Option<&Path>) {
+/// Show where the output is.
+pub(crate) fn summary(n_models: usize, n_individuals: usize, path: &Path) {
     println!(
-        "\n{} {} models written to {}",
+        "\n{} {} models and {} individuals written to {}",
         brand("💾"),
         n_models.to_string().bold(),
+        n_individuals.to_string().bold(),
         path.display().to_string().truecolor(160, 160, 160)
     );
-    if let Some(epoch) = epoch {
-        saved_file(epoch);
-    }
 }
 
 pub(crate) fn done() {
     println!("\n{}", "✨ Done!".bold().green());
-}
-
-// The epoch trace (epoch.tsv.gz)
-
-fn write_epoch_header<W: Write>(w: &mut W, has_eval: bool) {
-    let cols = "generation\tindividual\talpha\tbeta\tgamma\tdx\tdy\tdz\tscore\tvdw\telec\tdesolv\tair\tclash\trestraint_penalty";
-    if has_eval {
-        writeln!(w, "{cols}\tdockq\tirmsd\trmsd\tfnat").unwrap();
-    } else {
-        writeln!(w, "{cols}").unwrap();
-    }
-}
-
-fn write_epoch_row<W: Write>(
-    w: &mut W,
-    gen: u64,
-    individual: usize,
-    chr: &Chromosome,
-    metrics: Option<&Metrics>,
-) {
-    write!(
-        w,
-        "{}\t{}\t{:.6}\t{:.6}\t{:.6}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}",
-        gen,
-        individual,
-        chr.genes[0],
-        chr.genes[1],
-        chr.genes[2],
-        chr.genes[3],
-        chr.genes[4],
-        chr.genes[5],
-        chr.fitness,
-        chr.vdw,
-        chr.elec,
-        chr.desolv,
-        chr.air,
-        chr.clash,
-        chr.restraint_penalty
-    )
-    .unwrap();
-    match metrics {
-        Some(m) => writeln!(
-            w,
-            "\t{:.4}\t{:.4}\t{:.4}\t{:.4}",
-            m.dockq, m.irmsd, m.rmsd, m.fnat
-        )
-        .unwrap(),
-        None => writeln!(w).unwrap(),
-    }
-}
-
-pub(crate) struct EpochWriter {
-    writer: BufWriter<GzEncoder<File>>,
-}
-
-impl EpochWriter {
-    pub(crate) fn create(out_dir: &Path, has_eval: bool) -> Self {
-        let path = out_dir.join("epoch.tsv.gz");
-        let file = File::create(&path).expect("Failed to create epoch.tsv.gz");
-        let mut writer = BufWriter::new(GzEncoder::new(file, Compression::default()));
-        write_epoch_header(&mut writer, has_eval);
-        EpochWriter { writer }
-    }
-
-    pub(crate) fn write_row(
-        &mut self,
-        gen: u64,
-        individual: usize,
-        chr: &Chromosome,
-        metrics: Option<&Metrics>,
-    ) {
-        write_epoch_row(&mut self.writer, gen, individual, chr, metrics);
-    }
-
-    /// Must be called to flush the buffer and write the gzip trailer.
-    pub(crate) fn finish(self) {
-        let encoder = self
-            .writer
-            .into_inner()
-            .expect("Failed to flush epoch buffer");
-        encoder.finish().expect("Failed to finish epoch.tsv.gz");
-    }
 }

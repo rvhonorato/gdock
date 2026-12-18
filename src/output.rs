@@ -6,7 +6,10 @@
 //! - `atom_site`: one model for each output decoy. Each model is the receptor
 //!   and the docked ligand. `pdbx_PDB_model_num` is the model number.
 //! - `_gdock_model`: one row for each model, with the scores, the ranks and
-//!   the genes.
+//!   the genes. `generation` and `individual` link it to its
+//!   `_gdock_individual` row.
+//! - `_gdock_individual`: each individual of each generation, with its genes
+//!   and scores. It is the last category, because it is the largest.
 //!
 //! The genes rebuild a decoy from the inputs: center the ligand on the
 //! receptor (`utils::position_ligand`), rotate it by `alpha`, `beta`,
@@ -15,12 +18,14 @@
 //! A query tool such as DuckDB can then join the files of many runs.
 
 use std::collections::HashMap;
+use std::fmt::Write;
 
 use crate::api::DockParams;
 use crate::cif::{self, Value};
 use crate::evaluator::{Evaluator, Metrics};
 use crate::hall_of_fame::HallOfFameEntry;
 use crate::input::{Input, Reference};
+use crate::population::Population;
 use crate::runner::select_models;
 use crate::structure::Molecule;
 
@@ -57,6 +62,53 @@ pub struct Decoy {
     pub cluster: Option<Cluster>,
     /// The DockQ metrics, if the run has a reference.
     pub metrics: Option<Metrics>,
+}
+
+/// One individual of one generation, for `_gdock_individual`.
+#[derive(Debug)]
+pub struct Individual {
+    pub generation: u64,
+    /// The index in the population.
+    pub index: usize,
+    pub genes: [f64; 6],
+    pub fitness: f64,
+    pub vdw: f64,
+    pub elec: f64,
+    pub desolv: f64,
+    pub air: f64,
+    pub clash: f64,
+    pub restraint_penalty: f64,
+    /// The DockQ metrics, if the run has a reference.
+    pub metrics: Option<Metrics>,
+}
+
+/// Give the individuals of one evaluated population. `metrics` has one item
+/// for each chromosome, in the same sequence.
+pub fn individuals(
+    generation: u64,
+    population: &Population,
+    metrics: Option<Vec<Metrics>>,
+) -> impl Iterator<Item = Individual> + '_ {
+    let mut metrics = metrics.map(Vec::into_iter);
+    population
+        .chromosomes
+        .iter()
+        .enumerate()
+        .map(move |(index, c)| Individual {
+            generation,
+            index,
+            genes: [
+                c.genes[0], c.genes[1], c.genes[2], c.genes[3], c.genes[4], c.genes[5],
+            ],
+            fitness: c.fitness,
+            vdw: c.vdw,
+            elec: c.elec,
+            desolv: c.desolv,
+            air: c.air,
+            clash: c.clash,
+            restraint_penalty: c.restraint_penalty,
+            metrics: metrics.as_mut().and_then(Iterator::next),
+        })
 }
 
 /// Select the decoys from the Hall of Fame: the cluster centres and the best
@@ -156,8 +208,10 @@ impl RunInfo {
     }
 }
 
-const MODEL_COLUMNS: [&str; 20] = [
+const MODEL_COLUMNS: [&str; 22] = [
     "model_num",
+    "generation",
+    "individual",
     "score_rank",
     "cluster_rank",
     "cluster_size",
@@ -185,6 +239,8 @@ fn model_row(model_num: usize, d: &Decoy) -> Vec<Value> {
     let e = &d.entry;
     vec![
         text(model_num),
+        text(e.generation),
+        text(e.individual),
         text(d.score_rank),
         optional(d.cluster.map(|c| c.rank)),
         optional(d.cluster.map(|c| c.size)),
@@ -207,8 +263,73 @@ fn model_row(model_num: usize, d: &Decoy) -> Vec<Value> {
     ]
 }
 
+const INDIVIDUAL_COLUMNS: [&str; 19] = [
+    "generation",
+    "individual",
+    "alpha",
+    "beta",
+    "gamma",
+    "x",
+    "y",
+    "z",
+    "score",
+    "vdw",
+    "elec",
+    "desolv",
+    "air",
+    "clash",
+    "restraint_penalty",
+    "dockq",
+    "irmsd",
+    "rmsd",
+    "fnat",
+];
+
+/// Write the individuals. A run has tens of thousands of them, so each row
+/// goes straight into `out`, with no `Value` for each field.
+fn write_individuals(out: &mut String, individuals: &[Individual]) {
+    cif::write_loop_header(out, "gdock_individual", &INDIVIDUAL_COLUMNS);
+    for i in individuals {
+        let g = &i.genes;
+        let _ = write!(
+            out,
+            "{} {} {:.8} {:.8} {:.8} {:.8} {:.8} {:.8} {:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}",
+            i.generation,
+            i.index,
+            g[0],
+            g[1],
+            g[2],
+            g[3],
+            g[4],
+            g[5],
+            i.fitness,
+            i.vdw,
+            i.elec,
+            i.desolv,
+            i.air,
+            i.clash,
+            i.restraint_penalty,
+        );
+        let _ = match &i.metrics {
+            Some(m) => writeln!(
+                out,
+                " {:.4} {:.4} {:.4} {:.4}",
+                m.dockq, m.irmsd, m.rmsd, m.fnat
+            ),
+            // `?`: the run has no reference, so the metric is not known.
+            None => writeln!(out, " ? ? ? ?"),
+        };
+    }
+    out.push_str("#\n");
+}
+
 /// Give the `output.cif` text. Model `n` in `atom_site` is `decoys[n - 1]`.
-pub fn to_cif(run: &RunInfo, receptor: &Molecule, decoys: &[Decoy]) -> String {
+pub fn to_cif(
+    run: &RunInfo,
+    receptor: &Molecule,
+    decoys: &[Decoy],
+    individuals: &[Individual],
+) -> String {
     let mut out = String::new();
     cif::data_block(&mut out, "gdock");
     cif::write_items(&mut out, "gdock_run", &run.items());
@@ -222,6 +343,10 @@ pub fn to_cif(run: &RunInfo, receptor: &Molecule, decoys: &[Decoy]) -> String {
         .map(|(i, d)| model_row(i + 1, d))
         .collect();
     cif::write_loop(&mut out, "gdock_model", &MODEL_COLUMNS, &rows);
+    // A loop with no rows is not valid CIF.
+    if !individuals.is_empty() {
+        write_individuals(&mut out, individuals);
+    }
     out
 }
 
@@ -291,7 +416,7 @@ mod tests {
         let input = read_structure("data/2oob.cif", Some("B")).unwrap();
         let start = crate::utils::position_ligand(&receptor, input.clone());
         let decoys = hof_decoys(hall_of_fame().entries(), &receptor, &start, None);
-        let text = to_cif(&run_info(), &receptor, &decoys);
+        let text = to_cif(&run_info(), &receptor, &decoys, &[]);
 
         // Rebuild model 2 from the input and the genes in the file.
         let blocks = cif::parse(&text).unwrap();
@@ -326,9 +451,34 @@ mod tests {
         let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
         let decoys = hof_decoys(hall_of_fame().entries(), &receptor, &ligand, None);
 
-        let text = to_cif(&run_info(), &receptor, &decoys);
+        let individuals: Vec<Individual> = (0..3)
+            .map(|index| Individual {
+                generation: 7,
+                index,
+                genes: [0.0; 6],
+                fitness: -1.0,
+                vdw: 0.0,
+                elec: 0.0,
+                desolv: 0.0,
+                air: 0.0,
+                clash: 0.0,
+                restraint_penalty: 0.0,
+                metrics: None,
+            })
+            .collect();
+
+        let text = to_cif(&run_info(), &receptor, &decoys, &individuals);
         let blocks = cif::parse(&text).unwrap();
         let block = &blocks[0];
+
+        let rows = block.category("gdock_individual").unwrap();
+        assert_eq!(rows.row_count(), 3);
+        let last = rows.rows().last().unwrap();
+        assert_eq!(last[rows.column("generation").unwrap()], Some("7"));
+        assert_eq!(last[rows.column("individual").unwrap()], Some("2"));
+        assert_eq!(last[rows.column("dockq").unwrap()], None);
+        // The largest category comes last.
+        assert!(text.find("_gdock_individual.").unwrap() > text.find("_gdock_model.").unwrap());
 
         let run = block.category("gdock_run").unwrap();
         let row = run.rows().next().unwrap();

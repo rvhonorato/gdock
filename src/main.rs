@@ -168,12 +168,6 @@ fn main() {
                         .help("Number of processors to use (default: total - 2)")
                         .value_parser(clap::value_parser!(usize)),
                 )
-                .arg(
-                    clap::Arg::new("epoch")
-                        .long("epoch")
-                        .help("Write the full per-generation, per-individual trace to epoch.tsv.gz")
-                        .action(clap::ArgAction::SetTrue),
-                )
                 .args(weight_args.clone()),
         )
         .subcommand(
@@ -297,7 +291,6 @@ fn main() {
             );
 
             let output_dir = sub_m.get_one::<String>("output-dir").cloned();
-            let epoch = sub_m.get_flag("epoch");
 
             commands::run::run(commands::run::RunConfig {
                 receptor,
@@ -307,7 +300,6 @@ fn main() {
                 weights,
                 debug_mode,
                 output_dir,
-                epoch,
             });
         }
         Some(("score", sub_m)) => {

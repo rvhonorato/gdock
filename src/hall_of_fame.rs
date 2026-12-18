@@ -16,6 +16,10 @@ pub struct HallOfFameEntry {
     pub desolv: f64,
     pub air: f64,
     pub clash: f64,
+    /// The generation and the index in the population where the GA found
+    /// this decoy: its row in `_gdock_individual`.
+    pub generation: u64,
+    pub individual: usize,
 }
 
 #[derive(Debug)]
@@ -63,11 +67,17 @@ impl HallOfFame {
             desolv,
             air,
             clash,
+            generation: 0,
+            individual: 0,
         };
+        self.insert(entry)
+    }
 
-        // If this pose falls in an existing niche, keep only the better
-        if let Some(idx) = self.find_similar(&new_genes) {
-            if fitness < self.entries[idx].fitness {
+    /// Add the entry if it is unique enough. Returns `true` if added.
+    fn insert(&mut self, entry: HallOfFameEntry) -> bool {
+        // If this decoy falls in an existing niche, keep only the better
+        if let Some(idx) = self.find_similar(&entry.genes) {
+            if entry.fitness < self.entries[idx].fitness {
                 self.entries[idx] = entry;
                 return true;
             }
@@ -128,7 +138,8 @@ impl HallOfFame {
     }
 
     /// Add the top-K unique chromosomes from a population snapshot.
-    pub fn add_from_population(&mut self, chromosomes: &[Chromosome]) {
+    /// Add the best chromosomes of one generation.
+    pub fn add_from_population(&mut self, chromosomes: &[Chromosome], generation: u64) {
         let mut indices: Vec<usize> = (0..chromosomes.len()).collect();
         indices.sort_by(|&a, &b| {
             chromosomes[a]
@@ -142,15 +153,25 @@ impl HallOfFame {
                 break;
             }
             let chr = &chromosomes[idx];
-            if self.try_add(
-                &chr.genes,
-                chr.fitness,
-                chr.vdw,
-                chr.elec,
-                chr.desolv,
-                chr.air,
-                chr.clash,
-            ) {
+            let entry = HallOfFameEntry {
+                genes: [
+                    chr.genes[0],
+                    chr.genes[1],
+                    chr.genes[2],
+                    chr.genes[3],
+                    chr.genes[4],
+                    chr.genes[5],
+                ],
+                fitness: chr.fitness,
+                vdw: chr.vdw,
+                elec: chr.elec,
+                desolv: chr.desolv,
+                air: chr.air,
+                clash: chr.clash,
+                generation,
+                individual: idx,
+            };
+            if self.insert(entry) {
                 added += 1;
             }
         }

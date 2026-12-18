@@ -450,7 +450,8 @@ pub fn write_loop(out: &mut String, category: &str, columns: &[&str], rows: &[Ve
     out.push_str("#\n");
 }
 
-fn write_loop_header(out: &mut String, category: &str, columns: &[&str]) {
+/// Start a `loop_`. The caller writes the rows and the closing `#` line.
+pub fn write_loop_header(out: &mut String, category: &str, columns: &[&str]) {
     out.push_str("loop_\n");
     for column in columns {
         let _ = writeln!(out, "_{category}.{column}");
