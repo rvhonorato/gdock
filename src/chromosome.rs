@@ -79,9 +79,7 @@ impl Chromosome {
     }
 
     pub fn apply_genes(&self, ligand: &structure::Molecule) -> structure::Molecule {
-        let lig = ligand.clone();
-        lig.rotate(self.genes[0], self.genes[1], self.genes[2])
-            .displace(self.genes[3], self.genes[4], self.genes[5])
+        ligand.docked(&self.genes)
     }
 
     pub fn fitness(

@@ -18,8 +18,6 @@ pub struct GaResult {
     pub generations_run: u64,
     /// `true` if the loop terminated because of the early-stopping criterion.
     pub converged_early: bool,
-    /// The population after the final `eval_fitness` call.
-    pub final_population: Population,
 }
 
 /// Run the genetic algorithm evolution loop.
@@ -86,7 +84,6 @@ where
         hall_of_fame,
         generations_run: generation_count,
         converged_early,
-        final_population: pop,
     }
 }
 
@@ -112,13 +109,7 @@ pub fn select_models(
     // Build receptor+ligand complexes for every HoF entry.
     let complexes: Vec<Molecule> = hof_entries
         .iter()
-        .map(|e| {
-            let docked = ligand
-                .clone()
-                .rotate(e.genes[0], e.genes[1], e.genes[2])
-                .displace(e.genes[3], e.genes[4], e.genes[5]);
-            combine_molecules(receptor, &docked)
-        })
+        .map(|e| combine_molecules(receptor, &ligand.docked(&e.genes)))
         .collect();
 
     // FCC clustering.

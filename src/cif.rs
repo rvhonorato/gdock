@@ -718,12 +718,19 @@ const ATOM_SITE_COLUMNS: [&str; 19] = [
 /// The `id` value continues across the models, because the mmCIF dictionary
 /// makes each `_atom_site.id` unique in the category. gdock does not know the
 /// sequence of the entity, so `label_seq_id` is `?`.
-pub fn write_atom_site(out: &mut String, models: &[&Molecule]) {
+///
+/// Each model is an iterator over its atoms. A docked complex can then be
+/// the receptor atoms chained with the ligand atoms, with no copy.
+pub fn write_atom_site<'a, M, A>(out: &mut String, models: M)
+where
+    M: IntoIterator<Item = A>,
+    A: IntoIterator<Item = &'a Atom>,
+{
     write_loop_header(out, "atom_site", &ATOM_SITE_COLUMNS);
 
     let mut id = 0;
-    for (index, model) in models.iter().enumerate() {
-        for atom in &model.0 {
+    for (index, model) in models.into_iter().enumerate() {
+        for atom in model {
             id += 1;
             let name = quote(&atom.name);
             let resname = quote(&atom.resname);
@@ -774,7 +781,7 @@ impl Molecule {
     pub fn to_cif_string(&self) -> String {
         let mut out = String::new();
         data_block(&mut out, "gdock");
-        write_atom_site(&mut out, &[self]);
+        write_atom_site(&mut out, [&self.0]);
         out
     }
 }
@@ -1053,7 +1060,7 @@ mod tests {
 
         let mut out = String::new();
         data_block(&mut out, "two models");
-        write_atom_site(&mut out, &[&receptor, &ligand]);
+        write_atom_site(&mut out, [&receptor.0, &ligand.0]);
 
         assert!(out.starts_with("data_two_models\n"));
         let rows: Vec<&str> = out.lines().filter(|l| l.starts_with("ATOM ")).collect();

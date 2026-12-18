@@ -413,7 +413,7 @@ mod tests {
 
     #[test]
     fn test_calculate_contacts_with_real_data() {
-        use crate::commands::run::combine_molecules;
+        use crate::structure::combine_molecules;
         use crate::structure::read_structure;
 
         let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();

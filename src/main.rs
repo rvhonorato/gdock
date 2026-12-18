@@ -158,13 +158,7 @@ fn main() {
                         .long("output-dir")
                         .short('o')
                         .value_name("DIR")
-                        .help("Output directory for results (default: current directory)"),
-                )
-                .arg(
-                    clap::Arg::new("no-clust")
-                        .long("no-clust")
-                        .help("Disable clustering, output best_by_score and best_by_dockq only")
-                        .action(clap::ArgAction::SetTrue),
+                        .help("Directory for output.cif (default: current directory)"),
                 )
                 .arg(
                     clap::Arg::new("nproc")
@@ -172,13 +166,6 @@ fn main() {
                         .short('n')
                         .value_name("NUM")
                         .help("Number of processors to use (default: total - 2)")
-                        .value_parser(clap::value_parser!(usize)),
-                )
-                .arg(
-                    clap::Arg::new("sampling")
-                        .long("sampling")
-                        .value_name("NUM")
-                        .help("Collect up to NUM unique poses sorted by fitness into sampling/")
                         .value_parser(clap::value_parser!(usize)),
                 )
                 .arg(
@@ -310,8 +297,6 @@ fn main() {
             );
 
             let output_dir = sub_m.get_one::<String>("output-dir").cloned();
-            let no_clustering = sub_m.get_flag("no-clust");
-            let sampling = sub_m.get_one::<usize>("sampling").copied();
             let epoch = sub_m.get_flag("epoch");
 
             commands::run::run(commands::run::RunConfig {
@@ -322,8 +307,6 @@ fn main() {
                 weights,
                 debug_mode,
                 output_dir,
-                no_clustering,
-                sampling,
                 epoch,
             });
         }

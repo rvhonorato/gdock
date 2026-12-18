@@ -7,8 +7,6 @@ use std::collections::HashSet;
 use std::io::Read;
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::fs;
-#[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
 
 #[derive(Debug, Clone)]
@@ -62,6 +60,15 @@ impl Default for Molecule {
 impl Molecule {
     pub fn new() -> Molecule {
         Molecule(Vec::new())
+    }
+
+    /// Give a copy moved by the genes: rotate by `genes[0..3]` around the
+    /// center, then move by `genes[3..6]`. `output.cif` documents this order,
+    /// so a change here changes how the file rebuilds a decoy.
+    pub fn docked(&self, genes: &[f64]) -> Molecule {
+        self.clone()
+            .rotate(genes[0], genes[1], genes[2])
+            .displace(genes[3], genes[4], genes[5])
     }
 
     // Function to compute the center of mass of the molecule
@@ -379,12 +386,6 @@ pub fn combine_molecules(receptor: &Molecule, ligand: &Molecule) -> Molecule {
     combined.0.extend(receptor.0.iter().cloned());
     combined.0.extend(ligand.0.iter().cloned());
     combined
-}
-
-/// Output a Molecule in PDB format to a file. Not available on wasm32.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn write_pdb(molecule: &Molecule, output_file: &str) {
-    fs::write(output_file, molecule.to_pdb_string()).expect("Unable to write file");
 }
 
 pub fn distance(atom1: &Atom, atom2: &Atom) -> f64 {

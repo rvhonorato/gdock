@@ -112,8 +112,6 @@ pub struct DockRun {
     pub generations_run: u64,
     pub converged_early: bool,
     pub receptor: Molecule,
-    /// The population after the last evaluation.
-    pub final_population: Population,
     sampling: bool,
     // The ligand at the start position, which the genes refer to.
     ligand: Molecule,
@@ -132,12 +130,7 @@ impl DockRun {
     }
 
     fn pose(&self, rank: usize, entry: &HallOfFameEntry, cluster_size: usize) -> Pose {
-        let g = entry.genes;
-        let ligand = self
-            .ligand
-            .clone()
-            .rotate(g[0], g[1], g[2])
-            .displace(g[3], g[4], g[5]);
+        let ligand = self.ligand.docked(&entry.genes);
         Pose {
             rank,
             fitness: entry.fitness,
@@ -261,7 +254,6 @@ where
         sampling: params.sampling.is_some(),
         ligand,
         entries: ga.hall_of_fame.entries().to_vec(),
-        final_population: ga.final_population,
     }
 }
 

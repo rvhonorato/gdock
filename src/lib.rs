@@ -8,6 +8,7 @@ pub mod fitness;
 pub mod ga;
 pub mod hall_of_fame;
 pub mod input;
+pub mod output;
 pub mod population;
 pub mod restraints;
 pub mod runner;

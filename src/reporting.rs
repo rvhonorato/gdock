@@ -1,5 +1,5 @@
-//! Run-output formatting: terminal display and report files (`metrics.tsv`,
-//! `epoch.tsv.gz`, `sampling.tsv`).
+//! Run-output formatting: the terminal display and the epoch trace
+//! (`epoch.tsv.gz`).
 
 use colored::*;
 use flate2::write::GzEncoder;
@@ -12,7 +12,7 @@ use std::path::Path;
 use crate::chromosome::Chromosome;
 use crate::constants::{EnergyWeights, CONVERGENCE_THRESHOLD, CONVERGENCE_WINDOW};
 use crate::evaluator::Metrics;
-use crate::hall_of_fame::HallOfFameEntry;
+use crate::output::Decoy;
 
 /// Truecolor keeps this a fixed crimson regardless of the terminal's ANSI theme.
 pub(crate) fn brand(s: &str) -> ColoredString {
@@ -190,109 +190,65 @@ pub(crate) fn clustering(hof_len: usize) {
     );
 }
 
-pub(crate) fn saving_results() {
-    println!("\n{}", brand("💾 Saving Results"));
-}
-
-pub(crate) fn final_metrics(best_score: &Metrics, best_dockq: &Metrics) {
-    println!("\n{}", brand("📊 Final Metrics"));
-    println!(
-        "  {} DockQ={:.3} RMSD={:.2}Å iRMSD={:.2}Å FNAT={:.3}",
-        "Best by score:".green(),
-        best_score.dockq,
-        best_score.rmsd,
-        best_score.irmsd,
-        best_score.fnat
-    );
-    println!(
-        "  {} DockQ={:.3} RMSD={:.2}Å iRMSD={:.2}Å FNAT={:.3}",
-        "Best by DockQ:".green(),
-        best_dockq.dockq,
-        best_dockq.rmsd,
-        best_dockq.irmsd,
-        best_dockq.fnat
-    );
-}
-
 pub(crate) fn saved_file(path: &Path) {
     println!("  {} {}", "✓".green(), path.display());
 }
 
-/// Columns must match what `model_row` prints for the same `has_*` flags.
-pub(crate) fn model_section_header(
-    title: &str,
-    qualifier: &str,
-    has_score: bool,
-    has_dockq: bool,
-    has_cluster: bool,
-) {
-    println!("\n{} {}", brand(title), qualifier.truecolor(160, 160, 160));
+/// Show the decoys as a table. The model number is the position in `decoys`.
+pub(crate) fn model_table(decoys: &[Decoy], has_score: bool) {
+    let has_dockq = decoys.iter().any(|d| d.metrics.is_some());
+    println!("\n{}", brand("📊 Models"));
 
-    let mut cols = vec![format!("{:<8}", "model")];
+    let mut cols = vec![format!("{:>5}", "model")];
     if has_score {
         cols.push(format!("{:>8}", "score"));
     }
+    cols.push(format!("{:>4}", "rank"));
+    cols.push(format!("{:>12}", "cluster"));
     if has_dockq {
-        cols.push(format!("{:<5}", "DockQ"));
-    }
-    if has_cluster {
-        cols.push(format!("{:>7}", "cluster"));
+        cols.push("DockQ".to_string());
     }
     println!(
         "{}",
         format!("  {}", cols.join("  ")).truecolor(160, 160, 160)
     );
+
+    for (index, decoy) in decoys.iter().enumerate() {
+        let mut parts = vec![format!("{:>5}", index + 1).bold().to_string()];
+        if has_score {
+            parts.push(format!("{:>8.1}", decoy.entry.fitness));
+        }
+        parts.push(format!("{:>4}", decoy.score_rank));
+        let cluster = decoy
+            .cluster
+            .map_or("-".to_string(), |c| format!("#{} ({})", c.rank, c.size));
+        parts.push(format!("{cluster:>12}"));
+        if let Some(metrics) = &decoy.metrics {
+            parts.push(colorize_dockq(metrics.dockq).to_string());
+        }
+        println!("  {}", parts.join("  "));
+    }
 }
 
-pub(crate) fn model_row(
-    name: &str,
-    score: Option<f64>,
-    dockq: Option<f64>,
-    cluster: Option<usize>,
-) {
-    let mut parts = vec![format!("{:<8}", name).bold().to_string()];
-    if let Some(s) = score {
-        parts.push(format!("{:>8.1}", s));
-    }
-    if let Some(d) = dockq {
-        parts.push(colorize_dockq(d).to_string());
-    }
-    if let Some(c) = cluster {
-        parts.push(format!("{:>7}", c).bold().to_string());
-    }
-    println!("  {}", parts.join("  "));
-}
-
-pub(crate) fn summary(n_models: usize, epoch: bool, out_dir: &Path) {
-    let epoch_note = if epoch { " + epoch.tsv.gz" } else { "" };
+/// Show where the output is. `epoch` is the path of the epoch trace, if the
+/// run wrote one.
+pub(crate) fn summary(n_models: usize, path: &Path, epoch: Option<&Path>) {
     println!(
-        "\n{} {} models + metrics.tsv{} written to {}",
+        "\n{} {} models written to {}",
         brand("💾"),
         n_models.to_string().bold(),
-        epoch_note,
-        out_dir.display().to_string().truecolor(160, 160, 160)
+        path.display().to_string().truecolor(160, 160, 160)
     );
+    if let Some(epoch) = epoch {
+        saved_file(epoch);
+    }
 }
 
 pub(crate) fn done() {
     println!("\n{}", "✨ Done!".bold().green());
 }
 
-pub(crate) fn sampling_header() {
-    println!("\n{}", brand("📦 Sampling output"));
-}
-
-pub(crate) fn sampling_done(count: usize, dir: &Path, tsv_path: &Path) {
-    println!(
-        "  {} {} structures written to {}",
-        "✓".green(),
-        count,
-        dir.display()
-    );
-    println!("  {} {}", "✓".green(), tsv_path.display());
-}
-
-// Report files (metrics.tsv, epoch.tsv.gz, sampling.tsv)
+// The epoch trace (epoch.tsv.gz)
 
 fn write_epoch_header<W: Write>(w: &mut W, has_eval: bool) {
     let cols = "generation\tindividual\talpha\tbeta\tgamma\tdx\tdy\tdz\tscore\tvdw\telec\tdesolv\tair\tclash\trestraint_penalty";
@@ -372,88 +328,4 @@ impl EpochWriter {
             .expect("Failed to flush epoch buffer");
         encoder.finish().expect("Failed to finish epoch.tsv.gz");
     }
-}
-
-pub(crate) fn write_noclust_metrics_header<W: Write>(w: &mut W) {
-    writeln!(
-        w,
-        "model\tdockq\trmsd\tirmsd\tfnat\tscore\tgenerations_run\tconverged_early"
-    )
-    .unwrap();
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn write_noclust_metrics_row<W: Write>(
-    w: &mut W,
-    label: &str,
-    metrics: &Metrics,
-    fitness: f64,
-    generations_run: u64,
-    converged_early: bool,
-) {
-    writeln!(
-        w,
-        "{label}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{generations_run}\t{converged_early}",
-        metrics.dockq, metrics.rmsd, metrics.irmsd, metrics.fnat, fitness
-    )
-    .unwrap();
-}
-
-pub(crate) fn write_clustered_metrics_header<W: Write>(w: &mut W, has_eval: bool) {
-    if has_eval {
-        writeln!(
-            w,
-            "model\tcluster_size\tscore\tdockq\trmsd\tirmsd\tfnat\tgenerations_run\tconverged_early"
-        )
-        .unwrap();
-    } else {
-        writeln!(
-            w,
-            "model\tcluster_size\tscore\tgenerations_run\tconverged_early"
-        )
-        .unwrap();
-    }
-}
-
-/// `cluster_size: None` (ranked models) is written as `-`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn write_clustered_metrics_row<W: Write>(
-    w: &mut W,
-    model_name: &str,
-    cluster_size: Option<usize>,
-    fitness: f64,
-    metrics: Option<&Metrics>,
-    generations_run: u64,
-    converged_early: bool,
-) {
-    let cluster_str = cluster_size
-        .map(|c| c.to_string())
-        .unwrap_or_else(|| "-".to_string());
-    match metrics {
-        Some(m) => writeln!(
-            w,
-            "{model_name}\t{cluster_str}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{generations_run}\t{converged_early}",
-            fitness, m.dockq, m.rmsd, m.irmsd, m.fnat
-        )
-        .unwrap(),
-        None => writeln!(
-            w,
-            "{model_name}\t{cluster_str}\t{:.4}\t{generations_run}\t{converged_early}",
-            fitness
-        )
-        .unwrap(),
-    }
-}
-
-pub(crate) fn write_sampling_header<W: Write>(w: &mut W) {
-    writeln!(w, "model\tscore\tvdw\telec\tdesolv\tair\tclash").unwrap();
-}
-
-pub(crate) fn write_sampling_row<W: Write>(w: &mut W, model_name: &str, entry: &HallOfFameEntry) {
-    writeln!(
-        w,
-        "{model_name}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}\t{:.4}",
-        entry.fitness, entry.vdw, entry.elec, entry.desolv, entry.air, entry.clash
-    )
-    .unwrap();
 }
