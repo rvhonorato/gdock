@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crate::constants::{EnergyWeights, CONVERGENCE_THRESHOLD, CONVERGENCE_WINDOW};
 use crate::evaluator::Metrics;
-use crate::output::Decoy;
+use crate::runner::Decoy;
 
 /// Truecolor keeps this a fixed crimson regardless of the terminal's ANSI theme.
 pub(crate) fn brand(s: &str) -> ColoredString {

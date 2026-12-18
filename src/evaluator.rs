@@ -13,7 +13,7 @@ pub struct Evaluator {
     interface: (HashSet<i16>, HashSet<i16>),
     reference_interface: structure::Molecule,
     receptor_interface: structure::Molecule,
-    native_contacts: Vec<Contact>,
+    native_contacts: HashSet<Contact>,
 }
 
 #[derive(PartialEq, Debug, Hash, Eq, Clone)]
@@ -53,7 +53,9 @@ impl Evaluator {
         let receptor_interface = structure::filter_by_resseq_vec(&receptor, &interface.0);
         let reference_interface = structure::filter_by_resseq_vec(&reference, &interface.1);
 
-        let native_contacts = calculate_contacts(&receptor_interface, &reference_interface);
+        let native_contacts = calculate_contacts(&receptor_interface, &reference_interface)
+            .into_iter()
+            .collect();
 
         Evaluator {
             // receptor,

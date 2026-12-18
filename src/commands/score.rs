@@ -1,7 +1,6 @@
-use super::read_or_exit;
+use super::{read_evaluator, read_or_exit};
 use crate::api;
 use crate::constants::EnergyWeights;
-use crate::evaluator;
 use crate::fitness;
 use crate::input::{Input, Reference};
 use crate::restraints;
@@ -58,8 +57,7 @@ pub fn score(
 
     // The DockQ metrics need a reference complex.
     if let Some(reference) = &reference {
-        let reference_ligand = read_or_exit(&reference.ligand_input());
-        let evaluator = evaluator::Evaluator::new(receptor, reference_ligand);
+        let evaluator = read_evaluator(reference);
         let metrics = evaluator.calc_metrics(&ligand);
 
         values.extend([

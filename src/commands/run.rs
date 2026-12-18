@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use super::read_or_exit;
+use super::{read_evaluator, read_or_exit};
 use crate::api::{self, DockParams, DockRun};
 use crate::constants::EnergyWeights;
 use crate::evaluator::{self, Metrics};
@@ -53,10 +53,7 @@ pub fn run(config: RunConfig) {
         &weights,
     );
 
-    let eval = reference.as_ref().map(|r| {
-        let reference_ligand = read_or_exit(&r.ligand_input());
-        evaluator::Evaluator::new(receptor.clone(), reference_ligand)
-    });
+    let eval = reference.as_ref().map(read_evaluator);
 
     let out_dir = match &output_dir {
         Some(dir) => {

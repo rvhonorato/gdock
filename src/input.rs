@@ -8,8 +8,9 @@
 //! --receptor 1abc.cif:A --ligand 2xyz.cif:H
 //! ```
 //!
-//! The reference uses the form `FILE:RECEPTOR_CHAIN:LIGAND_CHAIN`, because the
-//! evaluator must know the chain of each partner.
+//! The reference uses the form `FILE:RECEPTOR_CHAIN:LIGAND_CHAIN`. The
+//! metrics compare both partners of the reference against the decoy, so the
+//! reader needs both chains.
 
 /// One structure input: a file and the chain to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +29,14 @@ pub struct Reference {
 }
 
 impl Reference {
+    /// The receptor of the reference complex, as a structure input.
+    pub fn receptor_input(&self) -> Input {
+        Input {
+            path: self.path.clone(),
+            chain: Some(self.receptor_chain.clone()),
+        }
+    }
+
     /// The ligand of the reference complex, as a structure input.
     pub fn ligand_input(&self) -> Input {
         Input {
@@ -53,17 +62,16 @@ fn split_chain(value: &str) -> Option<(&str, &str)> {
     Some((path, chain))
 }
 
-/// Parse `FILE[:CHAIN]`. The `label` names the argument in the error text.
-pub fn parse_input(value: &str, label: &str) -> Result<Input, String> {
+/// Parse `FILE[:CHAIN]`. Clap gives the argument and the value in the error.
+pub fn parse_input(value: &str) -> Result<Input, String> {
     if value.is_empty() {
-        return Err(format!("--{label} needs a file"));
+        return Err("give a file".to_string());
     }
 
     if value.ends_with(':') {
         return Err(format!(
-            "--{label} '{value}' ends with a colon. Give the chain after the \
-             colon, for example {}A",
-            value
+            "the value ends with a colon. Give the chain after the colon, for \
+             example {value}A"
         ));
     }
 
@@ -82,11 +90,9 @@ pub fn parse_input(value: &str, label: &str) -> Result<Input, String> {
 /// Parse `FILE:RECEPTOR_CHAIN:LIGAND_CHAIN`.
 pub fn parse_reference(value: &str) -> Result<Reference, String> {
     let error = || {
-        format!(
-            "--reference '{value}' needs the chain of each partner. Give the \
-             receptor chain and then the ligand chain, for example \
-             reference.cif:A:B"
-        )
+        "give the chain of each partner: the receptor chain and then the \
+         ligand chain, for example reference.cif:A:B"
+            .to_string()
     };
 
     let (rest, ligand_chain) = split_chain(value).ok_or_else(error)?;
@@ -94,8 +100,8 @@ pub fn parse_reference(value: &str) -> Result<Reference, String> {
 
     if receptor_chain == ligand_chain {
         return Err(format!(
-            "--reference '{value}' gives the chain '{receptor_chain}' two \
-             times. The two partners need different chains"
+            "the chain '{receptor_chain}' occurs two times. The two partners \
+             need different chains"
         ));
     }
 
@@ -113,7 +119,7 @@ mod tests {
     #[test]
     fn parse_input_reads_a_file_and_a_chain() {
         assert_eq!(
-            parse_input("2oob.cif:A", "receptor").unwrap(),
+            parse_input("2oob.cif:A").unwrap(),
             Input {
                 path: "2oob.cif".to_string(),
                 chain: Some("A".to_string()),
@@ -124,7 +130,7 @@ mod tests {
     #[test]
     fn parse_input_accepts_a_file_without_a_chain() {
         assert_eq!(
-            parse_input("2oob.cif", "receptor").unwrap(),
+            parse_input("2oob.cif").unwrap(),
             Input {
                 path: "2oob.cif".to_string(),
                 chain: None,
@@ -135,7 +141,7 @@ mod tests {
     #[test]
     fn parse_input_keeps_a_colon_that_is_part_of_the_path() {
         // A long part after the colon is not a chain id.
-        let input = parse_input("/data/run:2026/2oob.cif", "receptor").unwrap();
+        let input = parse_input("/data/run:2026/2oob.cif").unwrap();
 
         assert_eq!(input.path, "/data/run:2026/2oob.cif");
         assert_eq!(input.chain, None);
@@ -143,7 +149,7 @@ mod tests {
 
     #[test]
     fn parse_input_rejects_an_empty_chain() {
-        let error = parse_input("2oob.cif:", "receptor").unwrap_err();
+        let error = parse_input("2oob.cif:").unwrap_err();
 
         assert!(error.contains("ends with a colon"), "{error}");
     }
@@ -164,7 +170,7 @@ mod tests {
     fn parse_reference_needs_two_chains() {
         let error = parse_reference("2oob.cif:A").unwrap_err();
 
-        assert!(error.contains("chain of each partner"), "{error}");
+        assert!(error.contains("the chain of each partner"), "{error}");
     }
 
     #[test]

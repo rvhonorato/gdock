@@ -22,6 +22,23 @@ pub struct HallOfFameEntry {
     pub individual: usize,
 }
 
+impl HallOfFameEntry {
+    /// The entry of the chromosome at `individual` in `generation`.
+    pub fn from_chromosome(c: &Chromosome, generation: u64, individual: usize) -> Self {
+        Self {
+            genes: c.genes[..].try_into().expect("a chromosome has 6 genes"),
+            fitness: c.fitness,
+            vdw: c.vdw,
+            elec: c.elec,
+            desolv: c.desolv,
+            air: c.air,
+            clash: c.clash,
+            generation,
+            individual,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct HallOfFame {
     entries: Vec<HallOfFameEntry>,
@@ -44,6 +61,8 @@ impl HallOfFame {
     }
 
     /// Try to add an entry if it is unique enough. Returns `true` if added.
+    /// The entry links to no real individual, so only tests use it.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn try_add(
         &mut self,
@@ -58,9 +77,8 @@ impl HallOfFame {
         if genes.len() != 6 {
             return false;
         }
-        let new_genes: [f64; 6] = [genes[0], genes[1], genes[2], genes[3], genes[4], genes[5]];
         let entry = HallOfFameEntry {
-            genes: new_genes,
+            genes: genes.try_into().unwrap(),
             fitness,
             vdw,
             elec,
@@ -137,8 +155,7 @@ impl HallOfFame {
         &self.entries
     }
 
-    /// Add the top-K unique chromosomes from a population snapshot.
-    /// Add the best chromosomes of one generation.
+    /// Add the best unique chromosomes of one generation.
     pub fn add_from_population(&mut self, chromosomes: &[Chromosome], generation: u64) {
         let mut indices: Vec<usize> = (0..chromosomes.len()).collect();
         indices.sort_by(|&a, &b| {
@@ -152,25 +169,7 @@ impl HallOfFame {
             if added >= HALL_OF_FAME_TOP_K {
                 break;
             }
-            let chr = &chromosomes[idx];
-            let entry = HallOfFameEntry {
-                genes: [
-                    chr.genes[0],
-                    chr.genes[1],
-                    chr.genes[2],
-                    chr.genes[3],
-                    chr.genes[4],
-                    chr.genes[5],
-                ],
-                fitness: chr.fitness,
-                vdw: chr.vdw,
-                elec: chr.elec,
-                desolv: chr.desolv,
-                air: chr.air,
-                clash: chr.clash,
-                generation,
-                individual: idx,
-            };
+            let entry = HallOfFameEntry::from_chromosome(&chromosomes[idx], generation, idx);
             if self.insert(entry) {
                 added += 1;
             }

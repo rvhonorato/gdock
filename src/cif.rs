@@ -178,39 +178,36 @@ impl<'a> Lexer<'a> {
         }
         let word = &self.text[start..self.pos];
 
-        Ok(Some(
-            if word
-                .get(..5)
-                .is_some_and(|p| p.eq_ignore_ascii_case("data_"))
-            {
-                Token::DataBlock(&word[5..])
-            } else if word.eq_ignore_ascii_case("loop_") {
-                Token::Loop
-            } else if is_reserved(word) {
-                self.pos = start;
-                return Err(self.error(format!("'{word}' is not supported in mmCIF data")));
-            } else if first == b'_' {
-                Token::Tag(word)
-            } else if word == "?" || word == "." {
-                Token::Value(None)
-            } else {
-                Token::Value(Some(word))
-            },
-        ))
+        Ok(Some(if starts_with_ignore_case(word, "data_") {
+            Token::DataBlock(&word[5..])
+        } else if word.eq_ignore_ascii_case("loop_") {
+            Token::Loop
+        } else if is_reserved(word) {
+            self.pos = start;
+            return Err(self.error(format!("'{word}' is not supported in mmCIF data")));
+        } else if first == b'_' {
+            Token::Tag(word)
+        } else if word == "?" || word == "." {
+            Token::Value(None)
+        } else {
+            Token::Value(Some(word))
+        }))
     }
 }
 
 /// Tell if a bare word is a CIF keyword: a `data_`, `save_`, `global_` or
 /// `stop_` word, or `loop_`. The writer quotes these words.
 fn is_reserved(word: &str) -> bool {
-    let has_prefix = |prefix: &str| {
-        word.get(..prefix.len())
-            .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
-    };
     word.eq_ignore_ascii_case("loop_")
         || ["data_", "save_", "global_", "stop_"]
             .into_iter()
-            .any(has_prefix)
+            .any(|prefix| starts_with_ignore_case(word, prefix))
+}
+
+/// CIF keywords are not case sensitive.
+fn starts_with_ignore_case(word: &str, prefix: &str) -> bool {
+    word.get(..prefix.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
 }
 
 fn line_at(text: &str, pos: usize) -> usize {
@@ -398,7 +395,7 @@ fn needs_quotes(text: &str) -> bool {
 
 /// Give the text as one mmCIF token. A text with a line break, or with both
 /// quote characters, becomes a text field between `;` lines.
-pub fn quote(text: &str) -> Cow<'_, str> {
+fn quote(text: &str) -> Cow<'_, str> {
     if !text.contains('\n') && !needs_quotes(text) {
         return Cow::Borrowed(text);
     }
@@ -412,13 +409,8 @@ pub fn quote(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// Start a data block. A block name cannot have spaces, so each space
-/// becomes `_`.
+/// Start a data block. The name cannot have spaces.
 pub fn data_block(out: &mut String, name: &str) {
-    let name: String = name
-        .chars()
-        .map(|c| if c.is_whitespace() { '_' } else { c })
-        .collect();
     let _ = writeln!(out, "data_{name}\n#");
 }
 
@@ -538,11 +530,6 @@ impl<'a> AtomRows<'_, 'a> {
         let mut chains: Vec<String> = Vec::new();
         for row in &self.rows {
             let chain = self.chain(row);
-            // The rows of one chain are usually together, so test the last
-            // chain first.
-            if chains.last().is_some_and(|c| c == chain) {
-                continue;
-            }
             if !chains.iter().any(|c| c == chain) {
                 chains.push(chain.to_string());
             }
@@ -790,7 +777,7 @@ impl Molecule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structure::{read_structure, read_structure_from_str};
+    use crate::structure::read_structure;
 
     fn one_block(text: &str) -> Block<'_> {
         parse(text).unwrap().into_iter().next().unwrap()
@@ -859,7 +846,7 @@ mod tests {
     #[test]
     fn parse_reads_the_writer_output() {
         let mut text = String::new();
-        data_block(&mut text, "round trip");
+        data_block(&mut text, "round_trip");
         write_items(
             &mut text,
             "software",
@@ -1028,7 +1015,7 @@ mod tests {
         }
 
         let text = molecule.to_cif_string();
-        let copy = read_structure_from_str(&text, "copy.cif", Some("AA")).unwrap();
+        let copy = read_molecule(&text, "copy.cif", Some("AA")).unwrap();
 
         assert_eq!(copy.0.len(), molecule.0.len());
         assert!(copy.0.iter().all(|atom| atom.chainid == "AA"));
@@ -1039,7 +1026,7 @@ mod tests {
         let molecule = read_structure("data/2oob.cif", Some("A")).unwrap();
 
         let text = molecule.to_cif_string();
-        let copy = read_structure_from_str(&text, "copy.cif", None).unwrap();
+        let copy = read_molecule(&text, "copy.cif", None).unwrap();
 
         assert_eq!(copy.0.len(), molecule.0.len());
         for (a, b) in molecule.0.iter().zip(&copy.0) {
@@ -1060,7 +1047,7 @@ mod tests {
         let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
 
         let mut out = String::new();
-        data_block(&mut out, "two models");
+        data_block(&mut out, "two_models");
         write_atom_site(&mut out, [&receptor.0, &ligand.0]);
 
         assert!(out.starts_with("data_two_models\n"));
@@ -1074,7 +1061,7 @@ mod tests {
         assert_eq!(fields.last(), Some(&"2"));
 
         // gdock reads the first model only.
-        let copy = read_structure_from_str(&out, "two.cif", None).unwrap();
+        let copy = read_molecule(&out, "two.cif", None).unwrap();
         assert_eq!(copy.0.len(), receptor.0.len());
     }
 }

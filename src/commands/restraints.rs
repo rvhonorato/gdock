@@ -1,4 +1,4 @@
-use super::read_or_exit;
+use super::{or_exit, read_or_exit};
 use crate::input::Input;
 
 // These functions moved to `crate::restraints`, which also builds for wasm32.
@@ -41,14 +41,11 @@ pub fn generate_restraints_unambig(receptor_input: Input, ligand_input: Input, c
 ///
 /// See [`parse_tbl`] for the rules. Exits the process on an error.
 pub fn tbl_to_pairs(tbl_file: &str) -> Vec<(i32, i32)> {
-    let content = std::fs::read_to_string(tbl_file).unwrap_or_else(|e| {
-        eprintln!("Error: cannot read TBL file '{}': {}", tbl_file, e);
-        std::process::exit(1);
-    });
-    parse_tbl(&content).unwrap_or_else(|e| {
-        eprintln!("Error: {} in '{}'", e, tbl_file);
-        std::process::exit(1);
-    })
+    let content = or_exit(
+        std::fs::read_to_string(tbl_file)
+            .map_err(|e| format!("cannot read TBL file '{tbl_file}': {e}")),
+    );
+    or_exit(parse_tbl(&content).map_err(|e| format!("{e} in '{tbl_file}'")))
 }
 
 #[cfg(test)]

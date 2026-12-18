@@ -17,16 +17,15 @@
 //!
 //! A query tool such as DuckDB can then join the files of many runs.
 
-use std::collections::HashMap;
 use std::fmt::Write;
 
 use crate::api::DockParams;
 use crate::cif::{self, Value};
-use crate::evaluator::{Evaluator, Metrics};
+use crate::evaluator::Metrics;
 use crate::hall_of_fame::HallOfFameEntry;
 use crate::input::{Input, Reference};
 use crate::population::Population;
-use crate::runner::select_models;
+use crate::runner::Decoy;
 use crate::structure::Molecule;
 
 /// The settings and the result of a run, for `_gdock_run`.
@@ -42,41 +41,11 @@ pub struct RunInfo {
     pub converged_early: bool,
 }
 
-/// The cluster of a decoy that is a cluster centre.
-#[derive(Debug, Clone, Copy)]
-pub struct Cluster {
-    /// From 1, best score first.
-    pub rank: usize,
-    pub size: usize,
-}
-
-/// One output decoy.
-#[derive(Debug)]
-pub struct Decoy {
-    /// The genes, the score and the energy terms.
-    pub entry: HallOfFameEntry,
-    /// The ligand in its docked position.
-    pub ligand: Molecule,
-    /// The rank by score in the Hall of Fame, from 1.
-    pub score_rank: usize,
-    pub cluster: Option<Cluster>,
-    /// The DockQ metrics, if the run has a reference.
-    pub metrics: Option<Metrics>,
-}
-
 /// One individual of one generation, for `_gdock_individual`.
 #[derive(Debug)]
 pub struct Individual {
-    pub generation: u64,
-    /// The index in the population.
-    pub index: usize,
-    pub genes: [f64; 6],
-    pub fitness: f64,
-    pub vdw: f64,
-    pub elec: f64,
-    pub desolv: f64,
-    pub air: f64,
-    pub clash: f64,
+    /// The genes and the scores. `generation` and `individual` give the row.
+    pub entry: HallOfFameEntry,
     pub restraint_penalty: f64,
     /// The DockQ metrics, if the run has a reference.
     pub metrics: Option<Metrics>,
@@ -95,58 +64,10 @@ pub fn individuals(
         .iter()
         .enumerate()
         .map(move |(index, c)| Individual {
-            generation,
-            index,
-            genes: [
-                c.genes[0], c.genes[1], c.genes[2], c.genes[3], c.genes[4], c.genes[5],
-            ],
-            fitness: c.fitness,
-            vdw: c.vdw,
-            elec: c.elec,
-            desolv: c.desolv,
-            air: c.air,
-            clash: c.clash,
+            entry: HallOfFameEntry::from_chromosome(c, generation, index),
             restraint_penalty: c.restraint_penalty,
             metrics: metrics.as_mut().and_then(Iterator::next),
         })
-}
-
-/// Select the decoys from the Hall of Fame: the cluster centres and the best
-/// decoys by score. The decoys are in the sequence of their score.
-pub fn hof_decoys(
-    entries: &[HallOfFameEntry],
-    receptor: &Molecule,
-    ligand: &Molecule,
-    eval: Option<&Evaluator>,
-) -> Vec<Decoy> {
-    let selected = select_models(entries, receptor, ligand);
-    let clusters: HashMap<usize, Cluster> = selected
-        .clustered
-        .iter()
-        .enumerate()
-        .map(|(i, &(idx, size))| (idx, Cluster { rank: i + 1, size }))
-        .collect();
-
-    // A cluster centre can be far down the score order, so rank all entries.
-    let mut order: Vec<usize> = (0..entries.len()).collect();
-    order.sort_by(|&a, &b| entries[a].fitness.total_cmp(&entries[b].fitness));
-
-    order
-        .into_iter()
-        .enumerate()
-        .filter(|(_, idx)| clusters.contains_key(idx) || selected.ranked.contains(idx))
-        .map(|(rank, idx)| {
-            let entry = entries[idx].clone();
-            let ligand = ligand.docked(&entry.genes);
-            Decoy {
-                metrics: eval.map(|e| e.calc_metrics(&ligand)),
-                ligand,
-                score_rank: rank + 1,
-                cluster: clusters.get(&idx).copied(),
-                entry,
-            }
-        })
-        .collect()
 }
 
 fn text(value: impl ToString) -> Value {
@@ -246,24 +167,25 @@ const INDIVIDUAL_COLUMNS: [&str; 19] = [
 fn write_individuals(out: &mut String, individuals: &[Individual]) {
     cif::write_loop_header(out, "gdock_individual", &INDIVIDUAL_COLUMNS);
     for i in individuals {
-        let g = &i.genes;
+        let e = &i.entry;
+        let g = &e.genes;
         let _ = write!(
             out,
             "{} {} {:.8} {:.8} {:.8} {:.8} {:.8} {:.8} {:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}",
-            i.generation,
-            i.index,
+            e.generation,
+            e.individual,
             g[0],
             g[1],
             g[2],
             g[3],
             g[4],
             g[5],
-            i.fitness,
-            i.vdw,
-            i.elec,
-            i.desolv,
-            i.air,
-            i.clash,
+            e.fitness,
+            e.vdw,
+            e.elec,
+            e.desolv,
+            e.air,
+            e.clash,
             i.restraint_penalty,
         );
         let _ = match &i.metrics {
@@ -310,7 +232,8 @@ pub fn to_cif(
 mod tests {
     use super::*;
     use crate::hall_of_fame::HallOfFame;
-    use crate::structure::{read_structure, read_structure_from_str};
+    use crate::runner::hof_decoys;
+    use crate::structure::read_structure;
     use std::f64::consts::PI;
 
     fn hall_of_fame() -> HallOfFame {
@@ -394,10 +317,9 @@ mod tests {
                     && r[column("individual")] == link("individual")
             })
             .unwrap();
-        let gene = |item: &str| -> f64 { row[column(item)].unwrap().parse().unwrap() };
-        let rebuilt = crate::utils::position_ligand(&receptor, input)
-            .rotate(gene("alpha"), gene("beta"), gene("gamma"))
-            .displace(gene("x"), gene("y"), gene("z"));
+        let genes = ["alpha", "beta", "gamma", "x", "y", "z"]
+            .map(|item| row[column(item)].unwrap().parse::<f64>().unwrap());
+        let rebuilt = crate::utils::position_ligand(&receptor, input).docked(&genes);
 
         // The atoms of model 2 in atom_site, after the receptor atoms.
         let atoms = block.category("atom_site").unwrap();
@@ -424,15 +346,12 @@ mod tests {
 
         let individuals: Vec<Individual> = (0..3)
             .map(|index| Individual {
-                generation: 7,
-                index,
-                genes: [0.0; 6],
-                fitness: -1.0,
-                vdw: 0.0,
-                elec: 0.0,
-                desolv: 0.0,
-                air: 0.0,
-                clash: 0.0,
+                entry: HallOfFameEntry {
+                    generation: 7,
+                    individual: index,
+                    fitness: -1.0,
+                    ..hall_of_fame().entries()[0].clone()
+                },
                 restraint_penalty: 0.0,
                 metrics: None,
             })
@@ -470,7 +389,7 @@ mod tests {
 
         // Model 1 is the complex: both chains are in it.
         for chain in ["A", "B"] {
-            read_structure_from_str(&text, "output.cif", Some(chain)).unwrap();
+            cif::read_molecule(&text, "output.cif", Some(chain)).unwrap();
         }
     }
 }

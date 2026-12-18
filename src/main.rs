@@ -1,4 +1,4 @@
-use gdock::commands;
+use gdock::commands::{self, or_exit};
 use gdock::constants;
 use gdock::constants::{
     DEFAULT_W_AIR, DEFAULT_W_CLASH, DEFAULT_W_DESOLV, DEFAULT_W_ELEC, DEFAULT_W_VDW,
@@ -53,25 +53,11 @@ fn parse_restraints_file(restraints_file_path: &str) -> Result<Vec<(i32, i32)>, 
     parse_restraints(&contents)
 }
 
-/// Read a `FILE[:CHAIN]` argument. Stop the program on an error.
-fn input_or_exit(matches: &clap::ArgMatches, name: &str) -> input::Input {
-    let value = matches
-        .get_one::<String>(name)
-        .expect("argument is required");
-    input::parse_input(value, name).unwrap_or_else(|e| {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
-    })
-}
-
-/// Read the `--reference FILE:REC_CHAIN:LIG_CHAIN` argument, if it is present.
-fn reference_or_exit(matches: &clap::ArgMatches) -> Option<input::Reference> {
-    matches.get_one::<String>("reference").map(|value| {
-        input::parse_reference(value).unwrap_or_else(|e| {
-            eprintln!("Error: {e}");
-            std::process::exit(1);
-        })
-    })
+fn required_input(matches: &clap::ArgMatches, name: &str) -> input::Input {
+    matches
+        .get_one::<input::Input>(name)
+        .expect("clap requires this argument")
+        .clone()
 }
 
 fn main() {
@@ -83,6 +69,7 @@ fn main() {
         .short('r')
         .value_name("FILE[:CHAIN]")
         .help("Receptor mmCIF file, and the chain to read (for example 2oob.cif:A)")
+        .value_parser(input::parse_input)
         .required(true);
 
     let ligand_arg = clap::Arg::new("ligand")
@@ -90,11 +77,13 @@ fn main() {
         .short('l')
         .value_name("FILE[:CHAIN]")
         .help("Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)")
+        .value_parser(input::parse_input)
         .required(true);
 
     let reference_arg = clap::Arg::new("reference")
         .long("reference")
         .value_name("FILE:REC_CHAIN:LIG_CHAIN")
+        .value_parser(input::parse_reference)
         .help(
             "Reference mmCIF complex for the DockQ metrics, with the \
              chain of each partner (for example 2oob.cif:A:B)",
@@ -241,9 +230,9 @@ fn main() {
                     .unwrap_or_else(|e| eprintln!("Warning: could not set thread pool: {}", e));
             }
 
-            let receptor = input_or_exit(sub_m, "receptor");
-            let ligand = input_or_exit(sub_m, "ligand");
-            let reference = reference_or_exit(sub_m);
+            let receptor = required_input(sub_m, "receptor");
+            let ligand = required_input(sub_m, "ligand");
+            let reference = sub_m.get_one::<input::Reference>("reference").cloned();
             let debug_mode = sub_m.get_flag("debug");
 
             // Validate debug mode
@@ -256,15 +245,9 @@ fn main() {
             let restraint_pairs = if restraints_arg.ends_with(".tbl") {
                 commands::restraints::tbl_to_pairs(restraints_arg)
             } else if std::path::Path::new(restraints_arg).is_file() {
-                parse_restraints_file(restraints_arg).unwrap_or_else(|e| {
-                    eprintln!("Error: {}", e);
-                    std::process::exit(1);
-                })
+                or_exit(parse_restraints_file(restraints_arg))
             } else {
-                parse_restraints(restraints_arg).unwrap_or_else(|e| {
-                    eprintln!("Error: {}", e);
-                    std::process::exit(1);
-                })
+                or_exit(parse_restraints(restraints_arg))
             };
 
             let weights = constants::EnergyWeights::new(
@@ -303,9 +286,9 @@ fn main() {
             });
         }
         Some(("score", sub_m)) => {
-            let receptor = input_or_exit(sub_m, "receptor");
-            let ligand = input_or_exit(sub_m, "ligand");
-            let reference = reference_or_exit(sub_m);
+            let receptor = required_input(sub_m, "receptor");
+            let ligand = required_input(sub_m, "ligand");
+            let reference = sub_m.get_one::<input::Reference>("reference").cloned();
 
             let restraint_pairs = sub_m.get_one::<String>("restraints").map(|s| {
                 let result = if std::path::Path::new(s).is_file() {
@@ -313,10 +296,7 @@ fn main() {
                 } else {
                     parse_restraints(s)
                 };
-                result.unwrap_or_else(|e| {
-                    eprintln!("Error: {}", e);
-                    std::process::exit(1);
-                })
+                or_exit(result)
             });
 
             let weights = constants::EnergyWeights::new(
@@ -345,8 +325,8 @@ fn main() {
             commands::score::score(receptor, ligand, restraint_pairs, reference, weights);
         }
         Some(("restraints", sub_m)) => {
-            let receptor = input_or_exit(sub_m, "receptor");
-            let ligand = input_or_exit(sub_m, "ligand");
+            let receptor = required_input(sub_m, "receptor");
+            let ligand = required_input(sub_m, "ligand");
             let cutoff = sub_m.get_one::<f64>("cutoff").copied().unwrap_or(5.0);
             let mode = sub_m.get_one::<String>("mode").unwrap().as_str();
             if mode == "unambig" {

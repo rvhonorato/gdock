@@ -7,25 +7,19 @@ use rand::rngs::StdRng;
 use rand::SeedableRng;
 
 use crate::chromosome::Chromosome;
-use crate::cif;
 use crate::constants::{self, EnergyWeights};
 use crate::evaluator::{Evaluator, Metrics};
 use crate::fitness;
 use crate::hall_of_fame::HallOfFameEntry;
 use crate::input::{Input, Reference};
-use crate::output::{self, Decoy, Individual, RunInfo};
+use crate::output::{self, Individual, RunInfo};
 use crate::population::Population;
 use crate::restraints::create_ambiguous_restraints_from_pairs;
-use crate::runner::{run_ga, select_models};
+use crate::runner::{hof_decoys, run_ga, select_models, Decoy};
 use crate::structure::{self, combine_molecules, Molecule};
 use crate::utils::position_ligand;
 
-/// Read one chain of the first model of mmCIF text. `chain` is an
-/// `auth_asym_id` value. Give `None` if the text has one chain. `label`
-/// names the input in the error.
-pub fn parse_cif(cif: &str, chain: Option<&str>, label: &str) -> Result<Molecule, String> {
-    cif::read_molecule(cif, label, chain)
-}
+pub use crate::cif::{list_chains, read_molecule};
 
 /// Read the first model of a PDB string. `label` names the input in the error.
 pub fn parse_molecule(pdb: &str, label: &str) -> Result<Molecule, String> {
@@ -122,8 +116,7 @@ pub struct DockRun {
     pub generations_run: u64,
     pub converged_early: bool,
     pub receptor: Molecule,
-    pub params: DockParams,
-    sampling: bool,
+    params: DockParams,
     // The ligand at the start position, which the genes refer to.
     ligand: Molecule,
     entries: Vec<HallOfFameEntry>,
@@ -153,7 +146,7 @@ impl DockRun {
     /// in the sequence of their score. With a reference, each decoy has its
     /// DockQ metrics. This call does the FCC clustering.
     pub fn decoys(&self) -> Vec<Decoy> {
-        output::hof_decoys(
+        hof_decoys(
             &self.entries,
             &self.receptor,
             &self.ligand,
@@ -203,7 +196,7 @@ impl DockRun {
     /// A sampling run gives all poses in `ranked` and no clustered poses,
     /// because the clustering of a large Hall of Fame is slow.
     pub fn poses(&self) -> (Vec<Pose>, Vec<Pose>) {
-        if self.sampling {
+        if self.params.sampling.is_some() {
             (Vec::new(), self.sampled())
         } else {
             self.selected()
@@ -315,7 +308,6 @@ where
         converged_early: ga.converged_early,
         receptor,
         params: params.clone(),
-        sampling: params.sampling.is_some(),
         ligand,
         entries: ga.hall_of_fame.entries().to_vec(),
         individuals,
@@ -415,8 +407,8 @@ mod tests {
     fn cif_inputs() -> (Molecule, Molecule) {
         let text = std::fs::read_to_string("data/2oob.cif").unwrap();
         (
-            parse_cif(&text, Some("A"), "receptor").unwrap(),
-            parse_cif(&text, Some("B"), "ligand").unwrap(),
+            read_molecule(&text, "receptor", Some("A")).unwrap(),
+            read_molecule(&text, "ligand", Some("B")).unwrap(),
         )
     }
 
@@ -428,13 +420,13 @@ mod tests {
     }
 
     #[test]
-    fn parse_cif_reads_one_chain_and_names_the_input_in_errors() {
+    fn read_molecule_reads_one_chain_and_names_the_input_in_errors() {
         let (_, ligand) = cif_inputs();
         assert_eq!(ligand.0.len(), 574);
         assert!(ligand.0.iter().all(|a| a.chainid == "B"));
 
         let text = std::fs::read_to_string("data/2oob.cif").unwrap();
-        let err = parse_cif(&text, Some("Z"), "ligand").unwrap_err();
+        let err = read_molecule(&text, "ligand", Some("Z")).unwrap_err();
         assert!(
             err.starts_with("ligand: the file has no chain 'Z'"),
             "{err}"
@@ -471,7 +463,7 @@ mod tests {
         let decoys = run.decoys();
 
         let text = run.to_cif(input("A"), input("B"), None, &decoys);
-        let blocks = cif::parse(&text).unwrap();
+        let blocks = crate::cif::parse(&text).unwrap();
         let block = &blocks[0];
 
         let info = block.category("gdock_run").unwrap();

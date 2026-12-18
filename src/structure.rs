@@ -333,21 +333,6 @@ pub fn read_pdb_from_str(content: &str) -> Model {
     parse_lines(content.lines())
 }
 
-/// Read one chain of the first model from mmCIF text. The `chain` argument is
-/// an `auth_asym_id` value. Give `None` if the file has one chain.
-pub fn read_structure_from_str(
-    content: &str,
-    source: &str,
-    chain: Option<&str>,
-) -> Result<Molecule, String> {
-    cif::read_molecule(content, source, chain)
-}
-
-/// Give the chains of the mmCIF text that have ATOM records.
-pub fn list_chains_from_str(content: &str, source: &str) -> Result<Vec<String>, String> {
-    cif::list_chains(content, source)
-}
-
 /// Read an mmCIF file into the memory. The reader decompresses a `.gz` file.
 /// This function is not available on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
@@ -370,14 +355,7 @@ fn read_mmcif(path: &str) -> Result<String, String> {
 /// not available on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_structure(path: &str, chain: Option<&str>) -> Result<Molecule, String> {
-    read_structure_from_str(&read_mmcif(path)?, path, chain)
-}
-
-/// Give the chains of an mmCIF file that have ATOM records. This function is
-/// not available on wasm32.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn list_chains(path: &str) -> Result<Vec<String>, String> {
-    list_chains_from_str(&read_mmcif(path)?, path)
+    cif::read_molecule(&read_mmcif(path)?, path, chain)
 }
 
 /// Combine receptor and ligand atoms into a single Molecule.
@@ -704,15 +682,16 @@ mod tests {
     fn read_structure_rejects_text_that_is_not_mmcif() {
         let pdb =
             "ATOM      1  N   LEU A 929      26.117  -5.693  15.769  1.00 29.81           N\n";
-        let error = read_structure_from_str(pdb, "receptor.pdb", None).unwrap_err();
+        let error = cif::read_molecule(pdb, "receptor.pdb", None).unwrap_err();
 
         assert!(error.contains("mmCIF only"), "{error}");
     }
 
     #[test]
     fn list_chains_reports_the_atom_chains() {
-        assert_eq!(list_chains("data/2oob.cif").unwrap(), vec!["A", "B"]);
-        assert_eq!(list_chains("data/1l2y.cif").unwrap(), vec!["A"]);
+        let chains = |path: &str| cif::list_chains(&read_mmcif(path).unwrap(), path).unwrap();
+        assert_eq!(chains("data/2oob.cif"), vec!["A", "B"]);
+        assert_eq!(chains("data/1l2y.cif"), vec!["A"]);
     }
 
     #[test]
@@ -736,7 +715,7 @@ mod tests {
     #[test]
     fn read_structure_reports_a_missing_item() {
         let text = "data_x\nloop_\n_atom_site.id\n_atom_site.Cartn_x\n1 1.0\n";
-        let error = read_structure_from_str(text, "x.cif", None).unwrap_err();
+        let error = cif::read_molecule(text, "x.cif", None).unwrap_err();
 
         assert!(error.contains("no label_atom_id item"), "{error}");
     }
@@ -747,7 +726,7 @@ mod tests {
                     _atom_site.label_comp_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n\
                     _atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n\
                     ATOM CA ALA A 1 1.0 abc 3.0\n";
-        let error = read_structure_from_str(text, "x.cif", None).unwrap_err();
+        let error = cif::read_molecule(text, "x.cif", None).unwrap_err();
 
         assert!(error.contains("row 1"), "{error}");
         assert!(error.contains("Cartn_y value 'abc'"), "{error}");
@@ -755,7 +734,7 @@ mod tests {
 
     #[test]
     fn read_structure_reports_a_cif_syntax_error() {
-        let error = read_structure_from_str("data_x\n_t.a 'open\n", "x.cif", None).unwrap_err();
+        let error = cif::read_molecule("data_x\n_t.a 'open\n", "x.cif", None).unwrap_err();
 
         assert!(
             error.contains("x.cif: cannot read the mmCIF file: line 2"),
