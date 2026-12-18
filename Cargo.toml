@@ -53,6 +53,14 @@ clap = "4.6"
 colored = "3.1"
 indicatif = "0.18"
 flate2 = "1.1"
+# Do these steps after the release of version 0.13.0:
+#  1. Remove the "compression" feature.
+#  2. Correct the error code in src/structure.rs. PDBError moves to the
+#     context_error crate.
+#  3. Make a decision about ensemble input for `gdock score`.
+pdbtbx = { version = "0.12", default-features = false, features = [
+  "compression",
+] }
 
 [profile.dev]
 debug = true
