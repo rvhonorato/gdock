@@ -305,26 +305,37 @@ The file has these categories:
 | Category | Rows | Contents |
 |---|---|---|
 | `_entry` | 1 | The name of the data block |
-| `_audit_conform` | 1 | The dictionary that the standard categories follow: PDBx/mmCIF v5.420 |
+| `_audit_conform` | 1 | The dictionary that the file follows: ModelCIF (`mmcif_ma.dic`) v1.4.9 |
 | `_software` | 1 | The name and the version of gdock |
-| `_gdock_run` | 1 | The inputs, the weights, the seed, and the result of the run |
+| `_ma_software_group`, `_ma_software_parameter` | 1, 8 | The settings of the run: seed, population size, generations and weights |
+| `_ma_data` | one per dataset | The receptor, the ligand, the restraints, the reference and the decoys |
+| `_ma_protocol_step` | 2 | The docking step and the selection step |
+| `_gdock_run` | 1 | `restraint_pairs`, `generations_run`, `converged_early` and `debug` |
+| `_ma_model_list` | one per decoy | The models in `atom_site` |
+| `_ma_model_group`, `_ma_model_group_link`, `_ma_model_representative` | one per cluster | The clusters: rank, size, and the model that is the cluster centre |
 | `atom_site` | one model per decoy | The receptor and the docked ligand of each output decoy |
-| `_gdock_model` | one per decoy | `model_num`, `score_rank`, `cluster_rank`, `cluster_size`, and the link to `_gdock_individual` |
+| `_atom_type`, `_chem_comp`, `_entity`, `_struct_asym` | one per element, residue name, chain | The categories that `atom_site` points to |
+| `_ma_qa_metric`, `_ma_qa_metric_global` | one per metric, one per decoy and metric | The score, the energy terms and, with `--reference`, DockQ, iRMSD, L-RMSD and Fnat of each decoy |
+| `_gdock_model` | one per decoy | `model_num`, `score_rank` (in the whole Hall of Fame), and the link to `_gdock_individual` |
 | `_gdock_individual` | every individual of every generation | `generation`, `individual`, the six genes, the score, the energy terms, and the DockQ metrics |
 
 The output decoys are the cluster centres plus the five best decoys by score.
-Model `n` in `atom_site` is row `n` of `_gdock_model`. Each model row links to
+Cluster `n` is `_ma_model_group` row `n`. Its `details` give its size, and
+`_ma_model_representative` names its centre. Model `n` in `atom_site` is row
+`n` of `_gdock_model`. Each model row links to
 its individual with `generation` and `individual`. The scores and the genes
 are only in `_gdock_individual`, so you read a model's score from the
 individual that has the same `generation` and `individual`.
 
-The `_gdock_*` categories are gdock's own. No mmCIF dictionary defines them,
-so a validator reports their tags as unknown. `atom_site` keeps the
-`label_asym_id`, `label_entity_id` and `label_seq_id` values of the input
-file.
+The file follows [ModelCIF](https://mmcif.wwpdb.org/dictionaries/mmcif_ma.dic/),
+the PDBx/mmCIF extension for computed models. The `_gdock_*` categories are
+gdock's own. No mmCIF dictionary defines them, so a validator reports their
+tags as unknown. The scores in `_ma_qa_metric_global` are copies of the values
+in `_gdock_individual`, so that ModelCIF readers find them. In `atom_site`,
+`label_asym_id` is the author chain, each chain is its own entity, and
+`label_seq_id` is `.`.
 
-A `.` value means that the item does not apply, for example the cluster of a
-decoy that is not a cluster centre. A `?` value means that the value is not
+A `.` value means that the item does not apply. A `?` value means that the value is not
 known, for example DockQ in a run without `--reference`.
 
 ### Rebuild any decoy

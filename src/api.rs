@@ -155,7 +155,7 @@ impl DockRun {
     }
 
     /// Give the `output.cif` text. The inputs name the files and the chains
-    /// in `_gdock_run`.
+    /// in `_ma_data`.
     pub fn to_cif(
         &self,
         receptor: Input,
@@ -468,8 +468,17 @@ mod tests {
 
         let info = block.category("gdock_run").unwrap();
         let row = info.rows().next().unwrap();
-        assert_eq!(row[info.column("population_size").unwrap()], Some("20"));
         assert_eq!(row[info.column("restraint_pairs").unwrap()], Some("1"));
+        let parameters = block.category("ma_software_parameter").unwrap();
+        let (name, value) = (
+            parameters.column("name").unwrap(),
+            parameters.column("value").unwrap(),
+        );
+        let population = parameters
+            .rows()
+            .find(|r| r[name] == Some("population_size"))
+            .unwrap();
+        assert_eq!(population[value], Some("20"));
         assert_eq!(
             block.category("gdock_model").unwrap().row_count(),
             decoys.len()

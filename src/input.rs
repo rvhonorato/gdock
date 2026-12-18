@@ -46,6 +46,27 @@ impl Reference {
     }
 }
 
+/// The `FILE[:CHAIN]` form that [`parse_input`] reads.
+impl std::fmt::Display for Input {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.chain {
+            Some(chain) => write!(f, "{}:{chain}", self.path),
+            None => f.write_str(&self.path),
+        }
+    }
+}
+
+/// The `FILE:RECEPTOR_CHAIN:LIGAND_CHAIN` form that [`parse_reference`] reads.
+impl std::fmt::Display for Reference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}:{}:{}",
+            self.path, self.receptor_chain, self.ligand_chain
+        )
+    }
+}
+
 /// Tell if the text can be a chain id. An `auth_asym_id` value is short, and
 /// it holds letters and digits only. A longer part is a piece of the path.
 fn is_chain(text: &str) -> bool {
@@ -178,5 +199,14 @@ mod tests {
         let error = parse_reference("2oob.cif:A:A").unwrap_err();
 
         assert!(error.contains("two times"), "{error}");
+    }
+
+    #[test]
+    fn display_gives_the_form_that_the_parsers_read() {
+        for value in ["2oob.cif:A", "2oob.cif", "/data/run:2026/2oob.cif:AA"] {
+            assert_eq!(parse_input(value).unwrap().to_string(), value);
+        }
+        let value = "ref.cif:A:B";
+        assert_eq!(parse_reference(value).unwrap().to_string(), value);
     }
 }
