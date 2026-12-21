@@ -1,6 +1,7 @@
 use crate::constants;
 use crate::toppar;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::cif;
 use std::collections::HashSet;
 #[cfg(not(target_arch = "wasm32"))]

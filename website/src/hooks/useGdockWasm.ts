@@ -1,9 +1,11 @@
+import { useEffect, useState } from "react";
 import init, {
   score_structures,
   ScoreResult,
-  compute_contacts,
-  cluster_from_contacts,
+  extract_chain,
   generate_restraints,
+  list_chains,
+  list_residues,
   tbl_to_pairs,
 } from "gdock-wasm";
 
@@ -16,6 +18,57 @@ async function ensureInit() {
   }
 }
 
+/** An uploaded mmCIF file and the chain to use from it. */
+export interface Structure {
+  name: string;
+  text: string;
+  /** The chains of the file that have ATOM records. */
+  chains: string[];
+  /** The chosen chain. `null` until the user picks one from several. */
+  chain: string | null;
+}
+
+/** Read the chains of an mmCIF file. A file with one chain has it chosen. */
+export async function loadStructure(name: string, text: string): Promise<Structure> {
+  await ensureInit();
+  const chains = list_chains(text);
+  if (chains.length === 0) throw new Error(`${name}: the file has no ATOM records`);
+  return { name, text, chains, chain: chains.length === 1 ? chains[0] : null };
+}
+
+/** The mmCIF text of the chosen chain only, for the viewer. */
+export async function extractChain(s: Structure): Promise<string> {
+  await ensureInit();
+  return extract_chain(s.text, s.chain);
+}
+
+/** The residue numbers of the chosen chain, sorted. */
+export async function listResidues(s: Structure): Promise<number[]> {
+  await ensureInit();
+  return Array.from(list_residues(s.text, s.chain));
+}
+
+/** Run a wasm call again when the structure or its chain changes. */
+function useStructureValue<T>(s: Structure | null, read: (s: Structure) => Promise<T>): T | null {
+  const [value, setValue] = useState<{ key: Structure; value: T } | null>(null);
+  useEffect(() => {
+    if (!s?.chain) return;
+    let cancelled = false;
+    read(s).then((v) => { if (!cancelled) setValue({ key: s, value: v }); });
+    return () => { cancelled = true; };
+  }, [s, read]);
+  // A value of an older structure is not valid for this one.
+  return s?.chain && value?.key === s ? value.value : null;
+}
+
+export function useChainCif(s: Structure | null): string | null {
+  return useStructureValue(s, extractChain);
+}
+
+export function useResidues(s: Structure | null): number[] {
+  return useStructureValue(s, listResidues) ?? [];
+}
+
 export interface ScoreOutput {
   vdw: number;
   elec: number;
@@ -25,14 +78,16 @@ export interface ScoreOutput {
 }
 
 export async function scoreStructures(
-  receptorText: string,
-  ligandText: string,
+  receptor: Structure,
+  ligand: Structure,
   wVdw = 0.4,
   wElec = 0.05,
   wDesolv = 3.4,
 ): Promise<ScoreOutput> {
   await ensureInit();
-  const result: ScoreResult = score_structures(receptorText, ligandText, wVdw, wElec, wDesolv);
+  const result: ScoreResult = score_structures(
+    receptor.text, ligand.text, receptor.chain, ligand.chain, wVdw, wElec, wDesolv,
+  );
   return {
     vdw: result.vdw,
     elec: result.elec,
@@ -42,16 +97,27 @@ export async function scoreStructures(
   };
 }
 
-export interface PoseOutput {
-  rank: number;
-  fitness: number;
+/** One output decoy: model `model` in `output`. */
+export interface ModelOutput {
+  model: number;
+  /** Rank by score in the Hall of Fame, from 1. */
+  scoreRank: number;
+  /** `null` if the decoy is not a cluster centre. */
+  clusterRank: number | null;
+  clusterSize: number | null;
+  /** The row of the decoy in `_gdock_individual`. */
+  generation: number;
+  individual: number;
+  score: number;
   vdw: number;
   elec: number;
   desolv: number;
   air: number;
   clash: number;
-  clusterSize: number;
-  ligandPdb: string;
+  /** The docked ligand only, for the viewer. */
+  ligandCif: string;
+  /** The receptor and the docked ligand. */
+  cif: string;
 }
 
 export interface DockingOutput {
@@ -60,48 +126,23 @@ export interface DockingOutput {
   convergedEarly: boolean;
   /** Wall-clock time for the GA run in milliseconds (measured in the worker) */
   executionTimeMs: number;
-  /** Cluster centres sorted by fitness (diverse poses, mirrors model_1…model_5 from CLI) */
-  clusteredPoses: PoseOutput[];
-  /** Top entries from Hall of Fame sorted purely by fitness (mirrors ranked_1…ranked_5 from CLI) */
-  rankedPoses: PoseOutput[];
-}
-
-export interface ClusterResult {
-  centerIdx: number;
-  members: number[];
-  size: number;
-}
-
-export async function computeContacts(
-  receptorPdb: string,
-  ligandPdb: string,
-): Promise<string[]> {
-  await ensureInit();
-  return compute_contacts(receptorPdb, ligandPdb) as string[];
-}
-
-export async function clusterFromContacts(
-  allContacts: string[][],
-  fccCutoff?: number,
-  minClusterSize?: number,
-): Promise<ClusterResult[]> {
-  await ensureInit();
-  return cluster_from_contacts(
-    JSON.stringify(allContacts),
-    fccCutoff,
-    minClusterSize,
-  ) as ClusterResult[];
+  /** The cluster centres and the five best decoys, best score first. */
+  models: ModelOutput[];
+  /** The output.cif text, as the CLI `run` writes it. */
+  output: string;
 }
 
 /** Restraint pairs from the interface of a complex in the bound position. */
 export async function generateRestraints(
-  receptorPdb: string,
-  ligandPdb: string,
+  receptor: Structure,
+  ligand: Structure,
   cutoff?: number,
   mode?: 'ambig' | 'unambig',
 ): Promise<[number, number][]> {
   await ensureInit();
-  return generate_restraints(receptorPdb, ligandPdb, cutoff, mode) as [number, number][];
+  return generate_restraints(
+    receptor.text, ligand.text, receptor.chain, ligand.chain, cutoff, mode,
+  ) as [number, number][];
 }
 
 /** Restraint pairs from the text of a HADDOCK AIR .tbl file. */
@@ -114,15 +155,12 @@ export interface DockingOptions {
   maxGenerations?: number;
   seed?: number;
   populationSize?: number;
-  /** Keep up to this many poses and return all of them in rankedPoses. */
-  sampling?: number;
 }
 
 export function runDocking(
-  receptorPdb: string,
-  ligandPdb: string,
+  receptor: Structure,
+  ligand: Structure,
   restraintPairs?: [number, number][],
-  maxGenerations?: number,
   options: DockingOptions = {},
 ): Promise<DockingOutput> {
   return new Promise((resolve, reject) => {
@@ -139,6 +177,13 @@ export function runDocking(
       worker.terminate()
       reject(e)
     }
-    worker.postMessage({ receptorPdb, ligandPdb, restraintPairs, maxGenerations, ...options })
+    worker.postMessage({
+      receptorCif: receptor.text,
+      ligandCif: ligand.text,
+      receptorChain: receptor.chain,
+      ligandChain: ligand.chain,
+      restraintPairs,
+      ...options,
+    })
   })
 }

@@ -2,12 +2,10 @@ import { useState } from "react";
 import { type JobMode } from "./gdock/utils";
 import { ScoreJob } from "./gdock/ScoreJob";
 import { DockJob } from "./gdock/DockJob";
-import { CapriJob } from "./gdock/CapriJob";
 
 const tabs: { id: JobMode; label: string; available: boolean }[] = [
   { id: "dock", label: "Dock", available: true },
   { id: "score", label: "Score", available: true },
-  { id: "capri", label: "CAPRI", available: true },
 ];
 
 export function Gdock() {
@@ -71,7 +69,6 @@ export function Gdock() {
         </div>
 
         {mode === "score" && <ScoreJob />}
-        {mode === "capri" && <CapriJob />}
         {mode === "dock" && <DockJob />}
 
         <div className="mt-10 pt-6 border-t border-slate-200 dark:border-slate-700 text-center text-xs text-slate-400 dark:text-slate-500">
