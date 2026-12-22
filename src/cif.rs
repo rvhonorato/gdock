@@ -624,7 +624,7 @@ fn atom_from_row(
 }
 
 /// Parse the text and give its first data block.
-fn first_block<'a>(content: &'a str, source: &str) -> Result<Block<'a>, String> {
+pub(crate) fn first_block<'a>(content: &'a str, source: &str) -> Result<Block<'a>, String> {
     let blocks = parse(content).map_err(|e| read_error(source, e))?;
     Ok(blocks
         .into_iter()
@@ -685,10 +685,13 @@ pub fn read_model(
     if atoms.rows.is_empty() {
         return Err(format!("{source}: the file has no model {model_num}"));
     }
-    if let Some(chain) = chain {
-        resolve_chain(&atoms.chains(), Some(chain), source)?;
+    let molecule = molecule_of(&atoms, chain, source)?;
+    // The chain list costs another pass over the rows, so build it only to
+    // report that the model does not hold the chain.
+    if molecule.0.is_empty() {
+        resolve_chain(&atoms.chains(), chain, source)?;
     }
-    molecule_of(&atoms, chain, source)
+    Ok(molecule)
 }
 
 /// The atoms of `rows`, with only `chain` if the caller names one.

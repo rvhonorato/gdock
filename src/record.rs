@@ -66,17 +66,15 @@ pub struct RunSummary {
 
 /// Read a run file. `source` names the file in the errors.
 pub fn read(content: &str, source: &str) -> Result<Record, String> {
-    let blocks = cif::parse(content).map_err(|e| format!("{source}: {e}"))?;
-    let block = blocks
-        .into_iter()
-        .next()
-        .expect("parse gives at least one block");
+    let block = cif::first_block(content, source)?;
 
+    // The individuals are tens of thousands of rows, so everything that can
+    // reject the file is read before them.
     let settings = read_settings(&block, source)?;
     let run = read_run(&block, source)?;
-    let individuals = read_individuals(&block, source)?;
     let receptor = cif::read_model(&block, source, RECEPTOR_MODEL, None)?;
     let start_ligand = cif::read_model(&block, source, LIGAND_MODEL, None)?;
+    let individuals = read_individuals(&block, source)?;
     if individuals.is_empty() {
         return Err(format!(
             "{source}: the file has no gdock_individual rows, so it has no decoy to select"
@@ -120,8 +118,14 @@ impl<'t, 'a> Table<'t, 'a> {
         })
     }
 
+    /// Parse one item of a category that has one row.
+    fn item<T: std::str::FromStr>(&self, row: &[Option<&str>], item: &str) -> Result<T, String> {
+        self.value(row, self.column(item)?, item, 1)
+    }
+
     /// Parse the value of one row, and name the row in the error. A `.` or a
-    /// `?` value has nothing to parse, so it is an error here.
+    /// `?` value has nothing to parse, so it is an error here. The caller
+    /// gives the column, because a loop over many rows finds it one time.
     fn value<T: std::str::FromStr>(
         &self,
         row: &[Option<&str>],
@@ -222,18 +226,8 @@ fn read_run(block: &Block, source: &str) -> Result<RunSummary, String> {
     };
 
     Ok(RunSummary {
-        restraint_pairs: table.value(
-            row,
-            table.column("restraint_pairs")?,
-            "restraint_pairs",
-            1,
-        )?,
-        generations_run: table.value(
-            row,
-            table.column("generations_run")?,
-            "generations_run",
-            1,
-        )?,
+        restraint_pairs: table.item(row, "restraint_pairs")?,
+        generations_run: table.item(row, "generations_run")?,
         converged_early: yes_no("converged_early")?,
         debug: yes_no("debug")?,
     })
@@ -250,15 +244,16 @@ fn read_individuals(block: &Block, source: &str) -> Result<Vec<Individual>, Stri
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
     let score = table.column("score")?;
-    let terms = ["vdw", "elec", "desolv", "air", "clash", "restraint_penalty"]
-        .map(|item| table.column(item))
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?;
-    // A run without a reference writes `?` for each metric.
-    let metrics = ["dockq", "irmsd", "rmsd", "fnat"]
-        .map(|item| table.column(item))
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?;
+    let vdw = table.column("vdw")?;
+    let elec = table.column("elec")?;
+    let desolv = table.column("desolv")?;
+    let air = table.column("air")?;
+    let clash = table.column("clash")?;
+    let penalty = table.column("restraint_penalty")?;
+    let dockq = table.column("dockq")?;
+    let irmsd = table.column("irmsd")?;
+    let rmsd = table.column("rmsd")?;
+    let fnat = table.column("fnat")?;
 
     let mut rows = Vec::with_capacity(table.category.row_count());
     for (index, row) in table.category.rows().enumerate() {
@@ -271,29 +266,30 @@ fn read_individuals(block: &Block, source: &str) -> Result<Vec<Individual>, Stri
         let entry = HallOfFameEntry {
             genes: all_genes,
             fitness: real(score, "score")?,
-            vdw: real(terms[0], "vdw")?,
-            elec: real(terms[1], "elec")?,
-            desolv: real(terms[2], "desolv")?,
-            air: real(terms[3], "air")?,
-            clash: real(terms[4], "clash")?,
+            vdw: real(vdw, "vdw")?,
+            elec: real(elec, "elec")?,
+            desolv: real(desolv, "desolv")?,
+            air: real(air, "air")?,
+            clash: real(clash, "clash")?,
             generation: table.value(row, generation, "generation", number)?,
             individual: table.value(row, individual, "individual", number)?,
         };
-        // All four metrics are there, or none of them is.
-        let read_metrics = row[metrics[0]].is_some();
+        // A run without a reference writes `?` for each metric: all four
+        // are there, or none of them is.
+        let metrics = if row[dockq].is_some() {
+            Some(Metrics {
+                dockq: real(dockq, "dockq")?,
+                irmsd: real(irmsd, "irmsd")?,
+                rmsd: real(rmsd, "rmsd")?,
+                fnat: real(fnat, "fnat")?,
+            })
+        } else {
+            None
+        };
         rows.push(Individual {
             entry,
-            restraint_penalty: real(terms[5], "restraint_penalty")?,
-            metrics: read_metrics
-                .then(|| {
-                    Ok::<Metrics, String>(Metrics {
-                        dockq: real(metrics[0], "dockq")?,
-                        irmsd: real(metrics[1], "irmsd")?,
-                        rmsd: real(metrics[2], "rmsd")?,
-                        fnat: real(metrics[3], "fnat")?,
-                    })
-                })
-                .transpose()?,
+            restraint_penalty: real(penalty, "restraint_penalty")?,
+            metrics,
         });
     }
     Ok(rows)
@@ -442,11 +438,14 @@ mod tests {
     fn a_file_without_the_input_models_gives_a_clear_error() {
         // Cut the atoms of model 2 away: the receptor rows end with ' 1'.
         let text = run_file();
-        let kept: String = text
+        let mut kept = String::with_capacity(text.len());
+        for line in text
             .lines()
             .filter(|line| !(line.starts_with("ATOM ") && line.ends_with(" 2")))
-            .map(|line| format!("{line}\n"))
-            .collect();
+        {
+            kept.push_str(line);
+            kept.push('\n');
+        }
         let error = read(&kept, "run.cif").unwrap_err();
         assert!(error.contains("no model 2"), "{error}");
     }

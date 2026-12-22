@@ -39,30 +39,18 @@ impl HallOfFameEntry {
 pub struct HallOfFame {
     entries: Vec<HallOfFameEntry>,
     max_size: usize,
-    /// The niche size. A selection command uses the same values, so it
-    /// never gives two decoys that this Hall of Fame would call the same.
-    thresholds: Thresholds,
 }
 
 impl HallOfFame {
     pub fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            max_size: HALL_OF_FAME_MAX_SIZE,
-            thresholds: Thresholds::default(),
-        }
+        Self::with_capacity(HALL_OF_FAME_MAX_SIZE)
     }
 
     pub fn with_capacity(max_size: usize) -> Self {
         Self {
             entries: Vec::new(),
             max_size,
-            thresholds: Thresholds::default(),
         }
-    }
-
-    pub fn thresholds(&self) -> Thresholds {
-        self.thresholds
     }
 
     /// Try to add an entry if it is unique enough. Returns `true` if added.
@@ -113,11 +101,14 @@ impl HallOfFame {
         true
     }
 
+    /// The niche of this entry, if another entry holds it. A selection
+    /// command uses the same thresholds, so it never gives two decoys that
+    /// the Hall of Fame would call the same.
     fn find_similar(&self, new_genes: &[f64; 6]) -> Option<usize> {
         similarity::find_similar(
             new_genes,
             self.entries.iter().map(|e| &e.genes),
-            &self.thresholds,
+            &Thresholds::default(),
         )
     }
 

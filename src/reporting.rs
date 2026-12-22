@@ -184,7 +184,8 @@ pub(crate) fn clustering(hof_len: usize) {
     );
 }
 
-/// Show the decoys as a table. The model number is the position in `decoys`.
+/// Show the decoys as a table. The model number is the one in the output
+/// file, so a user finds the decoy in a viewer.
 pub(crate) fn model_table(decoys: &[Decoy], has_score: bool) {
     let has_dockq = decoys.iter().any(|d| d.metrics.is_some());
     println!("\n{}", brand("📊 Models"));
@@ -204,8 +205,7 @@ pub(crate) fn model_table(decoys: &[Decoy], has_score: bool) {
     );
 
     for (index, decoy) in decoys.iter().enumerate() {
-        // The number in the file, after the two input models.
-        let model = index + 1 + crate::output::INPUT_MODELS;
+        let model = crate::output::decoy_model_num(index);
         let mut parts = vec![format!("{model:>5}").bold().to_string()];
         if has_score {
             parts.push(format!("{:>8.1}", decoy.entry.fitness));

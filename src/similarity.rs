@@ -28,7 +28,7 @@ impl Default for Thresholds {
 }
 
 /// The shorter way round the circle between two angles, in radians.
-pub fn angular_difference(a: f64, b: f64) -> f64 {
+fn angular_difference(a: f64, b: f64) -> f64 {
     let diff = (a - b).abs();
     if diff > PI {
         2.0 * PI - diff
@@ -38,7 +38,7 @@ pub fn angular_difference(a: f64, b: f64) -> f64 {
 }
 
 /// True when every gene of `a` is within the thresholds of `b`.
-pub fn genes_are_similar(a: &[f64; 6], b: &[f64; 6], t: &Thresholds) -> bool {
+fn genes_are_similar(a: &[f64; 6], b: &[f64; 6], t: &Thresholds) -> bool {
     for i in 0..3 {
         if angular_difference(a[i], b[i]) > t.rotation {
             return false;
@@ -63,16 +63,23 @@ pub fn find_similar<'a>(
         .position(|other| genes_are_similar(genes, other, t))
 }
 
-/// The indices of the unique items of an ordered list, in its own sequence.
-/// The caller sorts the list first, best item first, because this function
-/// keeps the first item of each group of similar ones.
+/// The indices of the first `limit` unique items of an ordered list, in its
+/// own sequence. The caller sorts the list first, best item first, because
+/// this function keeps the first item of each group of similar ones.
+///
+/// A run holds tens of thousands of candidates and a selection wants a few,
+/// so the search stops at `limit` instead of filtering the whole list.
 pub fn unique_indices<'a>(
     ordered: impl IntoIterator<Item = &'a [f64; 6]>,
+    limit: usize,
     t: &Thresholds,
 ) -> Vec<usize> {
     let mut kept: Vec<&[f64; 6]> = Vec::new();
     let mut indices = Vec::new();
     for (index, genes) in ordered.into_iter().enumerate() {
+        if indices.len() == limit {
+            break;
+        }
         if find_similar(genes, kept.iter().copied(), t).is_none() {
             kept.push(genes);
             indices.push(index);
@@ -135,8 +142,18 @@ mod tests {
         let near = [0.1, 0.1, 0.1, 0.5, 0.5, 0.5];
         let moved = [0.0, 0.0, 0.0, 10.0, 10.0, 10.0];
         let list = [ORIGIN, near, moved, near];
-        let indices = unique_indices(list.iter(), &Thresholds::default());
+        let indices = unique_indices(list.iter(), 10, &Thresholds::default());
         assert_eq!(indices, vec![0, 2]);
+    }
+
+    #[test]
+    fn unique_indices_stops_at_the_limit() {
+        let moved = [0.0, 0.0, 0.0, 10.0, 10.0, 10.0];
+        let far = [0.0, 0.0, 0.0, 20.0, 20.0, 20.0];
+        let list = [ORIGIN, moved, far];
+        let indices = unique_indices(list.iter(), 2, &Thresholds::default());
+        assert_eq!(indices, vec![0, 1]);
+        assert!(unique_indices(list.iter(), 0, &Thresholds::default()).is_empty());
     }
 
     #[test]
@@ -147,6 +164,6 @@ mod tests {
             rotation: PI,
             translation: 20.0,
         };
-        assert_eq!(unique_indices(list.iter(), &wide), vec![0]);
+        assert_eq!(unique_indices(list.iter(), 10, &wide), vec![0]);
     }
 }
