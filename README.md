@@ -512,8 +512,8 @@ chains = {"receptor_chain": "A", "ligand_chain": "B"}
 scores = gdock.score(complex_cif, complex_cif, **chains)
 print(scores)  # {"vdw": ..., "elec": ..., "desolv": ..., "clash": ..., "total": ...}
 
-# Run the docking
-result = gdock.dock(
+# Step 1: run the docking. This writes the trace, and selects no model.
+result = gdock.run(
     complex_cif,
     complex_cif,
     **chains,
@@ -521,14 +521,19 @@ result = gdock.dock(
 )
 print(f"Generations run: {result['generationsRun']}")
 print(f"Converged early: {result['convergedEarly']}")
-
-best = result["models"][0]
-print(f"Best score: {best['score']}")
-open("best.cif", "w").write(best["cif"])  # receptor + docked ligand
 open("run.cif", "w").write(result["output"])  # the same file as the CLI
 
+# Step 2: pick the models. One run, as many selections as you want.
+best = gdock.select(result["output"])
+print(f"Best score: {best['models'][0]['score']}")
+open("best.cif", "w").write(best["models"][0]["cif"])  # receptor + docked ligand
+open("models.cif", "w").write(best["output"])  # the same file as the CLI
+
+clusters = gdock.select(result["output"], criterion="cluster")
+by_vdw = gdock.select(result["output"], top=20, ordered_by="vdw")
+
 # Use a HADDOCK AIR file for the restraints
-result = gdock.dock(complex_cif, complex_cif, **chains, restraints="ambig.tbl")
+result = gdock.run(complex_cif, complex_cif, **chains, restraints="ambig.tbl")
 ```
 
 ### `score`
@@ -541,10 +546,10 @@ score(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None,
 Calculates the energy terms of a complex, without restraints. The result has
 the keys `vdw`, `elec`, `desolv`, `clash` and `total`.
 
-### `dock`
+### `run`
 
 ```python
-dock(
+run(
     receptor_cif,
     ligand_cif,
     receptor_chain=None,
@@ -562,40 +567,87 @@ dock(
 ) -> dict
 ```
 
-Runs the genetic algorithm. `restraints` is a list of
-`(receptor_resseq, ligand_resseq)` pairs, or the path of a HADDOCK AIR `.tbl`
-file. The result is:
+Runs the genetic algorithm. This is the [`run`](#docking-run) subcommand.
+`restraints` is a list of `(receptor_resseq, ligand_resseq)` pairs, or the
+path of a HADDOCK AIR `.tbl` file. The result is:
 
 ```text
 {
   "generationsRun": int,    # generations that the GA did
   "convergedEarly": bool,   # True if the GA stopped before max_generations
-  "models": [...],          # the output decoys, best score first
   "output": str             # the run file text, as the CLI `run` writes it
 }
 ```
 
-The models are the cluster centres and the five best decoys by score. Each
-model has these keys:
-
-- `model`: its model number in `output`
-- `scoreRank`: its rank by score in the Hall of Fame
-- `clusterRank`, `clusterSize`: its cluster, or `None` if it is not a cluster
-  centre
-- `generation`, `individual`: its row in `_gdock_individual`
-- `score`, `vdw`, `elec`, `desolv`, `air`, `clash`: the score and the energy
-  terms
-- `cif`: the mmCIF text of the full complex (receptor and docked ligand)
+`run` selects no model, as the subcommand does not. The run file holds every
+individual of every generation and the two input models, so `select` rebuilds
+any decoy of the run from it. Pass `output` to `select` to get the models.
 
 In `output`, the inputs have the names `receptor` and `ligand`, because the
 functions get text, not files.
+
+### `select`
+
+```python
+select(
+    run_cif,
+    criterion="rank",        # or "cluster"
+    top=None,                # default: the value in the run file
+    ordered_by="score",      # score, vdw, elec, desolv, air or clash
+    fcc_cutoff=None,         # default: the value in the run file
+    contact_distance=None,   # default: the value in the run file
+    min_cluster_size=None,   # default: the value in the run file
+    pool=None,               # default: the Hall of Fame size of the run
+    source="run.cif",        # the name to record for the run file
+) -> dict
+```
+
+Picks the output models from the run file text that `run` returns. This is
+the [`select`](#select-the-models-select) subcommand, with the same two
+criteria and the same defaults: the run file records the settings of its run,
+so a selection with no argument repeats what the run itself would do. The
+result is:
+
+```text
+{
+  "models": [...],   # the output decoys, best first
+  "output": str      # the `models.cif` text, as the CLI `select` writes it
+}
+```
+
+Each model has these keys:
+
+- `model`: its model number in `output`
+- `scoreRank`: its rank by the term that `ordered_by` names
+- `clusterRank`, `clusterSize`: its cluster, or `None` with `criterion="rank"`
+- `generation`, `individual`: its row in `_gdock_individual`
+- `score`, `vdw`, `elec`, `desolv`, `air`, `clash`: the score and the energy
+  terms, as the run file holds them, with 4 decimals
+- `cif`: the mmCIF text of the full complex (receptor and docked ligand)
+
+A run holds every individual of every generation, so a second selection needs
+no new run:
+
+```python
+result = gdock.run(complex_cif, complex_cif, **chains, restraints=[(933, 6)])
+best = gdock.select(result["output"], top=20)
+centres = gdock.select(result["output"], criterion="cluster", fcc_cutoff=0.4)
+```
+
+`source` names the run file in `_ma_data`, so a `models.cif` points back to
+the file that its decoys come from. The functions get text, not files, so
+there is no name to take from the input.
+
+The genes in the run file have 8 decimals, so a rebuilt decoy matches the
+decoy of the run atom for atom. The scores have 4 decimals, so a weighted sum
+of the energy terms of a model is only that close to its `score`.
 
 ### Other functions
 
 - `generate_restraints(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0, mode="ambig")`:
   Finds restraint pairs from the interface of a complex in the bound position.
   `mode` is `"ambig"` or `"unambig"`, as in the `restraints` subcommand. The
-  result is valid input for `dock`.
+  result is valid input for `run`.
 - `tbl_to_pairs(tbl)`: Converts the text of a HADDOCK AIR `.tbl` file into
   restraint pairs.
 - `contacts(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0)`: Returns the sorted list of
@@ -610,15 +662,24 @@ functions get text, not files.
 - All functions take mmCIF text, not PDB text. The arguments are now
   `receptor_cif` and `ligand_cif`, with the new `receptor_chain` and
   `ligand_chain`.
-- `dock`: `models` has the cluster centres and the five best decoys, in one
-  list. `clusteredModels` is removed: a cluster centre has `clusterRank` and
-  `clusterSize`.
-- `dock`: each model has `cif` in place of `pdb`, `score` in place of
+- `dock` is removed. The docking is now two steps, as it is on the command
+  line: `run` does the genetic algorithm, and `select` picks the models from
+  the run file that it writes. Replace `gdock.dock(...)["models"]` with:
+
+  ```python
+  result = gdock.run(...)                       # the same arguments as dock
+  models = gdock.select(result["output"])["models"]
+  ```
+
+- `run`: the result has `generationsRun`, `convergedEarly` and the new
+  `output`, the run file text. It has no `models`: `select` gives those.
+- `select`: `clusteredModels` is removed. `criterion="cluster"` gives the
+  cluster centres, and each has `clusterRank` and `clusterSize`.
+- `select`: each model has `cif` in place of `pdb`, `score` in place of
   `fitness`, `scoreRank` in place of `rank`, and the new keys `model`,
   `clusterRank`, `generation` and `individual`.
-- `dock`: the result has the new key `output`, with the run file text.
-- `dock`: `sampling` is removed. `output` has every individual of every
-  generation.
+- `sampling` is removed. The run file has every individual of every
+  generation, so a large `top` in `select` does what `sampling` did.
 
 ### Changes from version 0.5.0
 
@@ -687,7 +748,7 @@ one chain.
 | Function | Python function |
 |---|---|
 | `score_structures(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, w_vdw, w_elec, w_desolv, w_clash?)` | `score` |
-| `run_docking(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `dock` |
+| `run_docking(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `run` and `select` |
 | `generate_restraints(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, cutoff?, mode?)` | `generate_restraints` |
 | `tbl_to_pairs(tbl)` | `tbl_to_pairs` |
 | `list_chains(cif)` | none |
@@ -704,10 +765,12 @@ The differences from the Python functions are:
   Use `"[]"` for a docking without restraints.
 - `max_generations` and `seed` are `BigInt` values, for example `250n`.
 - Each model also has `ligandCif`, the docked ligand without the receptor.
-- There are no `contacts` and `cluster_contacts` functions.
+- There are no `contacts`, `cluster_contacts` and `select` functions.
+  `run_docking` runs and selects in one call, so it still gives `models`.
+  Python split those two steps in version 3.0.0, and WebAssembly has not.
 
-The result of `run_docking` has the same keys as the result of the Python
-`dock`: `generationsRun`, `convergedEarly`, `models` and `output`.
+The result of `run_docking` has `generationsRun`, `convergedEarly`, `output`
+and `models`. The models have the keys that the Python `select` gives.
 
 ## Website
 
