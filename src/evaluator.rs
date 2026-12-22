@@ -3,14 +3,14 @@
 //! Provides the `Evaluator` struct which computes DockQ, RMSD, iRMSD, and Fnat
 //! metrics by comparing docked poses against a reference structure.
 
-use crate::structure;
+use crate::structure::{self, ResidueId};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
 pub struct Evaluator {
     // receptor: structure::Molecule,
     reference: structure::Molecule,
-    interface: (HashSet<i16>, HashSet<i16>),
+    interface: (HashSet<ResidueId>, HashSet<ResidueId>),
     reference_interface: structure::Molecule,
     receptor_interface: structure::Molecule,
     native_contacts: HashSet<Contact>,
@@ -18,11 +18,9 @@ pub struct Evaluator {
 
 #[derive(PartialEq, Debug, Hash, Eq, Clone)]
 struct Contact {
-    chain_i: String,
-    res_i: i16,
+    res_i: ResidueId,
     atom_i: String,
-    chain_j: String,
-    res_j: i16,
+    res_j: ResidueId,
     atom_j: String,
 }
 
@@ -50,8 +48,8 @@ impl Evaluator {
     pub fn new(receptor: structure::Molecule, reference: structure::Molecule) -> Evaluator {
         let interface = calculate_interface(&receptor, &reference);
 
-        let receptor_interface = structure::filter_by_resseq_vec(&receptor, &interface.0);
-        let reference_interface = structure::filter_by_resseq_vec(&reference, &interface.1);
+        let receptor_interface = structure::filter_by_residues(&receptor, &interface.0);
+        let reference_interface = structure::filter_by_residues(&reference, &interface.1);
 
         let native_contacts = calculate_contacts(&receptor_interface, &reference_interface)
             .into_iter()
@@ -68,8 +66,10 @@ impl Evaluator {
     }
 
     pub fn calc_metrics(&self, model: &structure::Molecule) -> Metrics {
-        let fnat = self.calc_fnat(model);
-        let irmsd = self.calc_irmsd(model);
+        // Fnat and iRMSD both read the interface of the model, so build it once.
+        let model_interface = structure::filter_by_residues(model, &self.interface.1);
+        let fnat = self.calc_fnat(&model_interface);
+        let irmsd = self.calc_irmsd(&model_interface);
         let rmsd = self.calc_rmsd(model);
 
         // Calculate DockQ using the same values
@@ -104,19 +104,19 @@ impl Evaluator {
         (sum_squared_distances / n as f64).sqrt()
     }
 
-    fn calc_irmsd(&self, ligand: &structure::Molecule) -> f64 {
+    /// `ligand_interface` holds only the interface atoms, as
+    /// `calc_metrics` filters them.
+    fn calc_irmsd(&self, ligand_interface: &structure::Molecule) -> f64 {
         // The receptor does not move, so we don't need to calculate over it,
         // here we only need to calculate the rmsd between the reference and the ligand,
         // but only for the atoms that are in the interface.
-
-        let target_ligand = structure::filter_by_resseq_vec(ligand, &self.interface.1);
 
         // Calculate the sum of squared distances between corresponding atoms
         let n = self.reference_interface.0.len();
         if n == 0 {
             return 0.0;
         }
-        let sum_squared_distances = &target_ligand
+        let sum_squared_distances = &ligand_interface
             .0
             .iter()
             .zip(self.reference_interface.0.iter())
@@ -125,12 +125,11 @@ impl Evaluator {
         (sum_squared_distances / n as f64).sqrt()
     }
 
-    fn calc_fnat(&self, ligand: &structure::Molecule) -> f64 {
-        // Filter ligand to only interface residues to match how native_contacts was calculated
-        let ligand_interface = structure::filter_by_resseq_vec(ligand, &self.interface.1);
-
+    /// `ligand_interface` holds only the interface atoms, which is how
+    /// `native_contacts` was built.
+    fn calc_fnat(&self, ligand_interface: &structure::Molecule) -> f64 {
         // Get the contact between this ligand interface and the receptor interface
-        let docked_contacts = calculate_contacts(&self.receptor_interface, &ligand_interface);
+        let docked_contacts = calculate_contacts(&self.receptor_interface, ligand_interface);
 
         // Check how many of the docked contacts are in the native contacts, this will be the common contacts
         let common_contacts = docked_contacts
@@ -150,17 +149,19 @@ fn calculate_contacts(
     receptor: &structure::Molecule,
     ligand: &structure::Molecule,
 ) -> Vec<Contact> {
+    // The keys of the ligand atoms are read once per receptor atom, so build
+    // them before the loops.
+    let ligand_ids: Vec<ResidueId> = ligand.0.iter().map(|atom| atom.residue_id()).collect();
     let mut native_contacts: Vec<Contact> = Vec::new();
     for atom in &receptor.0 {
-        for ref_atom in &ligand.0 {
+        let res_i = atom.residue_id();
+        for (ref_atom, res_j) in ligand.0.iter().zip(ligand_ids.iter()) {
             let distance = atom.distance_to(ref_atom);
             if distance <= 5.0 {
                 let c = Contact {
-                    chain_i: atom.chainid.clone(),
-                    res_i: atom.resseq,
+                    res_i: res_i.clone(),
                     atom_i: atom.name.to_string(),
-                    chain_j: ref_atom.chainid.clone(),
-                    res_j: ref_atom.resseq,
+                    res_j: res_j.clone(),
                     atom_j: ref_atom.name.to_string(),
                 };
                 native_contacts.push(c);
@@ -173,15 +174,17 @@ fn calculate_contacts(
 fn calculate_interface(
     receptor: &structure::Molecule,
     reference: &structure::Molecule,
-) -> (HashSet<i16>, HashSet<i16>) {
-    let mut receptor_interface: HashSet<i16> = HashSet::new();
-    let mut reference_interface: HashSet<i16> = HashSet::new();
+) -> (HashSet<ResidueId>, HashSet<ResidueId>) {
+    let mut receptor_interface: HashSet<ResidueId> = HashSet::new();
+    let mut reference_interface: HashSet<ResidueId> = HashSet::new();
+    let reference_ids: Vec<ResidueId> = reference.0.iter().map(|a| a.residue_id()).collect();
     for atom in &receptor.0 {
-        for ref_atom in &reference.0 {
+        let res_i = atom.residue_id();
+        for (ref_atom, res_j) in reference.0.iter().zip(reference_ids.iter()) {
             let distance = atom.distance_to(ref_atom);
             if distance <= 5.0 {
-                receptor_interface.insert(atom.resseq);
-                reference_interface.insert(ref_atom.resseq);
+                receptor_interface.insert(res_i.clone());
+                reference_interface.insert(res_j.clone());
             }
         }
     }
@@ -262,27 +265,23 @@ mod tests {
         }
     }
 
+    fn contact(chain_i: &str, res_i: i16, chain_j: &str, res_j: i16) -> Contact {
+        Contact {
+            res_i: ResidueId::new(chain_i, res_i, ' '),
+            atom_i: "CA".to_string(),
+            res_j: ResidueId::new(chain_j, res_j, ' '),
+            atom_j: "CA".to_string(),
+        }
+    }
+
     #[test]
     fn test_contact_equality() {
-        let contact1 = Contact {
-            chain_i: "A".to_string(),
-            res_i: 1,
-            atom_i: "CA".to_string(),
-            chain_j: "B".to_string(),
-            res_j: 10,
-            atom_j: "CA".to_string(),
-        };
+        assert_eq!(contact("A", 1, "B", 10), contact("A", 1, "B", 10));
+    }
 
-        let contact2 = Contact {
-            chain_i: "A".to_string(),
-            res_i: 1,
-            atom_i: "CA".to_string(),
-            chain_j: "B".to_string(),
-            res_j: 10,
-            atom_j: "CA".to_string(),
-        };
-
-        assert_eq!(contact1, contact2);
+    #[test]
+    fn a_contact_of_another_chain_is_another_contact() {
+        assert_ne!(contact("A", 1, "B", 10), contact("C", 1, "B", 10));
     }
 
     #[test]
@@ -332,8 +331,8 @@ mod tests {
         let contacts = calculate_contacts(&receptor, &ligand);
 
         assert_eq!(contacts.len(), 1);
-        assert_eq!(contacts[0].res_i, 1);
-        assert_eq!(contacts[0].res_j, 10);
+        assert_eq!(contacts[0].res_i, ResidueId::new("A", 1, ' '));
+        assert_eq!(contacts[0].res_j, ResidueId::new("B", 10, ' '));
     }
 
     #[test]
@@ -362,12 +361,30 @@ mod tests {
         let (receptor_interface, reference_interface) = calculate_interface(&receptor, &reference);
 
         assert_eq!(receptor_interface.len(), 2); // Res 1 and 2
-        assert!(receptor_interface.contains(&1));
-        assert!(receptor_interface.contains(&2));
-        assert!(!receptor_interface.contains(&3));
+        assert!(receptor_interface.contains(&ResidueId::new("A", 1, ' ')));
+        assert!(receptor_interface.contains(&ResidueId::new("A", 2, ' ')));
+        assert!(!receptor_interface.contains(&ResidueId::new("A", 3, ' ')));
 
         assert_eq!(reference_interface.len(), 1); // Res 10
-        assert!(reference_interface.contains(&10));
+        assert!(reference_interface.contains(&ResidueId::new("B", 10, ' ')));
+    }
+
+    #[test]
+    fn the_interface_tells_two_chains_of_one_number_apart() {
+        // Both chains of the receptor number from 1. Only the chain H residue
+        // is at the interface, so the chain L residue of the same number must
+        // stay out of the set.
+        let mut receptor = structure::Molecule::new();
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, 1, "H"));
+        receptor.0.push(create_test_atom(20.0, 0.0, 0.0, 1, "L"));
+
+        let mut reference = structure::Molecule::new();
+        reference.0.push(create_test_atom(3.0, 0.0, 0.0, 10, "B"));
+
+        let (receptor_interface, _) = calculate_interface(&receptor, &reference);
+
+        assert_eq!(receptor_interface.len(), 1);
+        assert!(receptor_interface.contains(&ResidueId::new("H", 1, ' ')));
     }
 
     #[test]

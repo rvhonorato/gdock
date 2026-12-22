@@ -160,6 +160,70 @@ impl Atom {
         let dz = self.z - other.z;
         (dx * dx + dy * dy + dz * dz).sqrt()
     }
+
+    /// The residue this atom belongs to.
+    pub fn residue_id(&self) -> ResidueId {
+        ResidueId::new(&self.chainid, self.resseq, self.icode)
+    }
+}
+
+/// The full identity of a residue: the chain, the number and the insertion code.
+///
+/// The number alone is not an identity. Two chains of one partner can both
+/// number from 1, and one chain can hold 60B, 60C and 60D, which differ only in
+/// the insertion code.
+///
+/// The text form is `A.3`, or `A.100A` when there is an insertion code. An
+/// absent insertion code is a space: `cif.rs` already maps the mmCIF "no value"
+/// tokens `.` and `?` to one.
+///
+/// The order is by chain, then number, then insertion code.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ResidueId {
+    pub chain: String,
+    pub resseq: i16,
+    pub icode: char,
+}
+
+impl ResidueId {
+    pub fn new(chain: &str, resseq: i16, icode: char) -> ResidueId {
+        ResidueId {
+            chain: chain.to_string(),
+            resseq,
+            icode,
+        }
+    }
+}
+
+impl std::fmt::Display for ResidueId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.chain, self.resseq)?;
+        if self.icode != ' ' {
+            write!(f, "{}", self.icode)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::str::FromStr for ResidueId {
+    type Err = String;
+
+    /// Read `A.3` or `A.100A`. Everything else is an error.
+    fn from_str(text: &str) -> Result<ResidueId, String> {
+        let bad = || format!("bad residue '{text}', expected a form like A.3 or A.100A");
+        let (chain, rest) = text.split_once('.').ok_or_else(bad)?;
+        if chain.is_empty() {
+            return Err(bad());
+        }
+        // At most one letter at the end is the insertion code. `i16::from_str`
+        // refuses what is left over, so an empty or a wrong number is an error.
+        let (digits, icode) = match rest.strip_suffix(|c: char| c.is_ascii_alphabetic()) {
+            Some(digits) => (digits, rest.chars().next_back().unwrap()),
+            None => (rest, ' '),
+        };
+        let resseq: i16 = digits.parse().map_err(|_| bad())?;
+        Ok(ResidueId::new(chain, resseq, icode))
+    }
 }
 
 /// Get the element from the atom name. Use the first character of the name.
@@ -229,14 +293,16 @@ pub fn distance(atom1: &Atom, atom2: &Atom) -> f64 {
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
-pub fn filter_by_resseq_vec(molecule: &Molecule, resseq_vec: &HashSet<i16>) -> Molecule {
-    let mut filtered_molecule = Molecule::new();
-    for atom in &molecule.0 {
-        if resseq_vec.contains(&atom.resseq) {
-            filtered_molecule.0.push(atom.clone());
-        }
-    }
-    filtered_molecule
+/// Keep the atoms of the named residues, in file order.
+pub fn filter_by_residues(molecule: &Molecule, residues: &HashSet<ResidueId>) -> Molecule {
+    Molecule(
+        molecule
+            .0
+            .iter()
+            .filter(|atom| residues.contains(&atom.residue_id()))
+            .cloned()
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -395,29 +461,26 @@ mod tests {
         assert!((dist - 3.0_f64.sqrt()).abs() < 1e-10);
     }
 
+    /// An atom of a named residue. Only the chain, the number and the position
+    /// matter to the residue tests.
+    fn create_residue_atom(chain: &str, resseq: i16, x: f64) -> Atom {
+        let mut atom = create_test_atom(x, 0.0, 0.0);
+        atom.chainid = chain.to_string();
+        atom.resseq = resseq;
+        atom
+    }
+
     #[test]
-    fn test_filter_by_resseq_vec() {
-        let mut mol = Molecule::new();
+    fn filter_by_residues_keeps_the_named_residues() {
+        let mol = Molecule(
+            (1..=4)
+                .map(|n| create_residue_atom("A", n, n as f64))
+                .collect(),
+        );
 
-        let mut atom1 = create_test_atom(0.0, 0.0, 0.0);
-        atom1.resseq = 1;
-        let mut atom2 = create_test_atom(1.0, 0.0, 0.0);
-        atom2.resseq = 2;
-        let mut atom3 = create_test_atom(2.0, 0.0, 0.0);
-        atom3.resseq = 3;
-        let mut atom4 = create_test_atom(3.0, 0.0, 0.0);
-        atom4.resseq = 4;
+        let filter_set = HashSet::from([ResidueId::new("A", 2, ' '), ResidueId::new("A", 4, ' ')]);
 
-        mol.0.push(atom1);
-        mol.0.push(atom2);
-        mol.0.push(atom3);
-        mol.0.push(atom4);
-
-        let mut filter_set = HashSet::new();
-        filter_set.insert(2);
-        filter_set.insert(4);
-
-        let filtered = filter_by_resseq_vec(&mol, &filter_set);
+        let filtered = filter_by_residues(&mol, &filter_set);
 
         assert_eq!(filtered.0.len(), 2);
         assert_eq!(filtered.0[0].resseq, 2);
@@ -425,14 +488,49 @@ mod tests {
     }
 
     #[test]
-    fn test_filter_by_resseq_vec_empty() {
-        let mut mol = Molecule::new();
-        mol.0.push(create_test_atom(0.0, 0.0, 0.0));
+    fn filter_by_residues_tells_two_chains_of_one_number_apart() {
+        let mol = Molecule(vec![
+            create_residue_atom("A", 1, 0.0),
+            create_residue_atom("B", 1, 1.0),
+        ]);
 
-        let filter_set = HashSet::new();
-        let filtered = filter_by_resseq_vec(&mol, &filter_set);
+        let filter_set = HashSet::from([ResidueId::new("B", 1, ' ')]);
+        let filtered = filter_by_residues(&mol, &filter_set);
+
+        assert_eq!(filtered.0.len(), 1);
+        assert_eq!(filtered.0[0].chainid, "B");
+    }
+
+    #[test]
+    fn filter_by_residues_with_an_empty_set_keeps_nothing() {
+        let mol = Molecule(vec![create_residue_atom("A", 1, 0.0)]);
+
+        let filtered = filter_by_residues(&mol, &HashSet::new());
 
         assert_eq!(filtered.0.len(), 0);
+    }
+
+    #[test]
+    fn residue_id_of_an_atom_holds_the_chain_and_the_insertion_code() {
+        let mut atom = create_residue_atom("H", 60, 0.0);
+        atom.icode = 'B';
+
+        assert_eq!(atom.residue_id().to_string(), "H.60B");
+    }
+
+    #[test]
+    fn residue_id_reads_back_what_it_writes() {
+        for text in ["A.3", "A.100A", "B.-5", "HHHH.12"] {
+            let id: ResidueId = text.parse().unwrap();
+            assert_eq!(id.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn residue_id_refuses_malformed_text() {
+        for text in ["3", "A.", ".3", "A.x", "A.99999", "A.3AB", ""] {
+            assert!(text.parse::<ResidueId>().is_err(), "{text} should fail");
+        }
     }
 
     #[test]
