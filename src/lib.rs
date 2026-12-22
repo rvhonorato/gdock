@@ -10,6 +10,7 @@ pub mod hall_of_fame;
 pub mod input;
 pub mod output;
 pub mod population;
+pub mod record;
 pub mod restraints;
 pub mod runner;
 pub mod similarity;

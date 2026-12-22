@@ -108,11 +108,11 @@ impl RunInfo {
     /// The settings of the run, with their ModelCIF data type, for
     /// `_ma_software_parameter`.
     ///
-    /// The first eight come from the command line. No flag sets the last
-    /// eight: they are constants of this build. They are in the file
-    /// because `select` reads the file later, maybe with another version of
-    /// gdock, and it must use the values that the run used.
-    fn parameters(&self) -> [(&'static str, Value, &'static str); 16] {
+    /// The first eight come from the command line. No flag sets the other
+    /// ten: they are constants of this build. They are in the file because
+    /// `select` reads the file later, maybe with another version of gdock,
+    /// and it must use the values that the run used.
+    fn parameters(&self) -> [(&'static str, Value, &'static str); 18] {
         let p = &self.params;
         let niche = Thresholds::default();
         let clustering = ClusteringConfig::default();
@@ -135,10 +135,16 @@ impl RunInfo {
             ("uniqueness_rotation", text(niche.rotation), "float"),
             ("uniqueness_translation", text(niche.translation), "float"),
             ("fcc_cutoff", text(clustering.fcc_cutoff), "float"),
+            ("fcc_strictness", text(clustering.strictness), "float"),
             (
                 "contact_distance",
                 text(clustering.contact_distance),
                 "float",
+            ),
+            (
+                "min_cluster_size",
+                text(clustering.min_cluster_size),
+                "integer",
             ),
             ("num_output_models", text(NUM_OUTPUT_MODELS), "integer"),
         ]

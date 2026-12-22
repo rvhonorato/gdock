@@ -514,8 +514,9 @@ impl AtomSiteColumns {
     }
 }
 
-/// The ATOM rows of the first model. gdock docks one pose at a time, so it
-/// reads the first model only. HETATM rows (water, ligands) are not read.
+/// The ATOM rows of one model. gdock docks one pose at a time, so it reads
+/// the first model unless the caller names another. HETATM rows (water,
+/// ligands) are not read.
 struct AtomRows<'t, 'a> {
     columns: AtomSiteColumns,
     rows: Vec<&'t [Option<&'a str>]>,
@@ -539,10 +540,13 @@ impl<'a> AtomRows<'_, 'a> {
     }
 }
 
-/// Give `None` if the block has no `atom_site` category.
+/// Give `None` if the block has no `atom_site` category. `wanted` is the
+/// `pdbx_PDB_model_num` of the model to read; with `None` the function reads
+/// the first model of the file.
 fn atom_rows<'t, 'a>(
     block: &'t Block<'a>,
     source: &str,
+    wanted: Option<&str>,
 ) -> Result<Option<AtomRows<'t, 'a>>, String> {
     let Some(atoms) = block.category("atom_site") else {
         return Ok(None);
@@ -550,10 +554,11 @@ fn atom_rows<'t, 'a>(
     let columns = AtomSiteColumns::find(atoms, source)?;
     let model = |row: &[Option<&'a str>]| columns.model.and_then(|m| row[m]);
     let first_model = atoms.rows().next().and_then(model);
+    let keep = wanted.or(first_model);
 
     let rows = atoms
         .rows()
-        .filter(|row| model(row) == first_model)
+        .filter(|row| model(row) == keep)
         .filter(|row| columns.group.is_none_or(|g| row[g] == Some("ATOM")))
         .collect();
 
@@ -656,18 +661,44 @@ fn resolve_chain<'a>(
 /// an `auth_asym_id` value. Give `None` if the file has one chain.
 pub fn read_molecule(content: &str, source: &str, chain: Option<&str>) -> Result<Molecule, String> {
     let block = first_block(content, source)?;
-    let Some(atoms) = atom_rows(&block, source)? else {
+    let Some(atoms) = atom_rows(&block, source, None)? else {
         return Err(format!("{source}: the file has no ATOM records"));
     };
     let chains = atoms.chains();
     let wanted = resolve_chain(&chains, chain, source)?;
+    molecule_of(&atoms, Some(wanted), source)
+}
 
+/// Read one model of a parsed block, by its `pdbx_PDB_model_num`. With no
+/// `chain`, the model gives all of its chains, in the sequence of the file:
+/// a decoy model is then the whole complex.
+pub fn read_model(
+    block: &Block,
+    source: &str,
+    model_num: usize,
+    chain: Option<&str>,
+) -> Result<Molecule, String> {
+    let wanted = model_num.to_string();
+    let Some(atoms) = atom_rows(block, source, Some(&wanted))? else {
+        return Err(format!("{source}: the file has no atom_site category"));
+    };
+    if atoms.rows.is_empty() {
+        return Err(format!("{source}: the file has no model {model_num}"));
+    }
+    if let Some(chain) = chain {
+        resolve_chain(&atoms.chains(), Some(chain), source)?;
+    }
+    molecule_of(&atoms, chain, source)
+}
+
+/// The atoms of `rows`, with only `chain` if the caller names one.
+fn molecule_of(rows: &AtomRows, chain: Option<&str>, source: &str) -> Result<Molecule, String> {
     let mut molecule = Molecule::new();
-    for (index, row) in atoms.rows.iter().enumerate() {
-        if atoms.chain(row) == wanted {
+    for (index, row) in rows.rows.iter().enumerate() {
+        if chain.is_none_or(|wanted| rows.chain(row) == wanted) {
             molecule
                 .0
-                .push(atom_from_row(&atoms.columns, row, index, source)?);
+                .push(atom_from_row(&rows.columns, row, index, source)?);
         }
     }
     Ok(molecule)
@@ -676,7 +707,7 @@ pub fn read_molecule(content: &str, source: &str, chain: Option<&str>) -> Result
 /// Give the chains of the mmCIF text that have ATOM records.
 pub fn list_chains(content: &str, source: &str) -> Result<Vec<String>, String> {
     let block = first_block(content, source)?;
-    Ok(atom_rows(&block, source)?.map_or_else(Vec::new, |atoms| atoms.chains()))
+    Ok(atom_rows(&block, source, None)?.map_or_else(Vec::new, |atoms| atoms.chains()))
 }
 
 const ATOM_SITE_COLUMNS: [&str; 20] = [
