@@ -789,6 +789,10 @@ The `website/` directory has the source of [gdock.org](https://gdock.org). It
 is a React + Vite + Tailwind page with an in-browser docking engine, the
 [WebAssembly](#webassembly) bindings.
 
+The Dock tab runs and selects in two steps, like the command line. After a
+run, the criterion, the term and the number of models stay editable: a change
+picks the models again from the run file in the page, with no new docking.
+
 ### Development
 
 You need Node.js and the tools of the WebAssembly [Build](#build). Do the
@@ -819,10 +823,10 @@ npm run preview      # serve dist/ locally to check prod build
 |---|---|
 | `website/src/components/sections/Gdock.tsx` | Tabs of the in-browser tool |
 | `website/src/components/sections/gdock/ScoreJob.tsx` | Score tab |
-| `website/src/components/sections/gdock/DockJob.tsx` | Dock tab, `.gdock` save/restore |
+| `website/src/components/sections/gdock/DockJob.tsx` | Dock tab, selection controls, `.gdock` save/restore |
 | `website/src/components/sections/gdock/StructureUpload.tsx` | mmCIF upload card (`.cif` or `.cif.gz`) with the chain picker |
-| `website/src/hooks/useGdockWasm.ts` | Typed wrappers of the WASM functions; `runDocking()` starts the worker |
-| `website/src/docking.worker.ts` | Web Worker that calls WASM `run_docking` then `select` |
+| `website/src/hooks/useGdockWasm.ts` | Typed wrappers of the WASM functions; `runDocking()` and `selectModels()` start the worker |
+| `website/src/docking.worker.ts` | Web Worker for the `dock` and `select` jobs |
 | `website/src/components/MolstarViewer.tsx` | Mol* v5 viewer (all panels hidden) |
 | `website/src/components/DockResultCard.tsx` | Per-decoy card with 3D viewer |
 
@@ -836,6 +840,7 @@ The Dock tab saves a job as gzip-compressed JSON (`fflate.gzipSync`):
   "receptor": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "A" },
   "ligand": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "B" },
   "restraintPairs": [[933, 6], [936, 8]],
+  "selection": { "criterion": "rank", "orderedBy": "score", "top": 5 },
   "result": {
     "generationsRun": 66,
     "convergedEarly": true,

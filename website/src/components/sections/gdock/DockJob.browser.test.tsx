@@ -119,5 +119,21 @@ describe('DockJob (real WASM)', () => {
     const rows = within(container).getAllByText(/^decoy \d+$/).length;
     const dashes = within(container).queryAllByText('—').length;
     expect(dashes).toBeGreaterThanOrEqual(rows);
+
+    // A new criterion picks the models again from the run file. This needs no
+    // new docking, so it is fast.
+    await user.selectOptions(within(container).getByLabelText('Selection criterion'), 'cluster');
+    await waitFor(() => {
+      const clusters = within(container).getAllByText(/^decoy \d+$/).length;
+      expect(clusters).toBeGreaterThan(0);
+      // Every decoy is now a cluster centre, so the cluster column has sizes.
+      expect(within(container).queryAllByText('—').length).toBe(0);
+    }, { timeout: 30_000 });
+
+    // 'top' limits how many models the selection gives.
+    await user.selectOptions(within(container).getByLabelText('How many models'), '1');
+    await waitFor(() => {
+      expect(within(container).getAllByText(/^decoy \d+$/)).toHaveLength(1);
+    }, { timeout: 30_000 });
   }, 250_000);
 });
