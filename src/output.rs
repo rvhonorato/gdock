@@ -1,34 +1,45 @@
-//! The `output.cif` file: the result of one docking run in one mmCIF file.
+//! The two mmCIF files that gdock writes: the run file, and `models.cif`.
 //!
-//! The file follows ModelCIF (`mmcif_ma.dic`), the PDBx extension for computed
-//! models. It has these categories:
+//! `run` writes the run file: the trace of one docking run, with no decoy.
+//! Each `select` reads it and writes a `models.cif`: the decoys of one
+//! selection, with the criteria that chose them. Both follow ModelCIF
+//! (`mmcif_ma.dic`), the PDBx extension for computed models.
+//!
+//! Categories of both files:
 //!
 //! - `_entry`, `_audit_conform`, `_software`: the header (`cif::write_header`).
 //! - `_ma_software_group`, `_ma_software_parameter`, `_ma_data`,
 //!   `_ma_protocol_step`: the software, its settings, the datasets and the
-//!   steps of the run.
+//!   steps. A `models.cif` has a second group and a second step, for the
+//!   criteria of the selection.
 //! - `_gdock_run`: the result of the run that ModelCIF has no place for, in
 //!   one row.
 //! - `_ma_model_list`: one row for each model in `atom_site`.
-//! - `_ma_model_group`, `_ma_model_group_link`, `_ma_model_representative`:
-//!   one group for each cluster, with its centre as the representative.
-//! - `atom_site`: the two input models, then one model for each output
-//!   decoy. Model 1 is the receptor, model 2 is the ligand at its start
-//!   position, and each decoy model is the receptor and the docked ligand.
-//!   `pdbx_PDB_model_num` is the model number.
+//! - `atom_site`: the models. `pdbx_PDB_model_num` is the model number.
 //! - `_atom_type`, `_chem_comp`, `_entity`, `_struct_asym`: the parents of
 //!   the `atom_site` items, derived from the atoms (`cif::write_atoms`).
-//! - `_ma_qa_metric`, `_ma_qa_metric_global`: the scores of each model.
 //! - `_gdock_model`: one row for each model. `kind` tells an input from a
 //!   decoy. For a decoy, `generation` and `individual` link it to its
 //!   `_gdock_individual` row, which has the genes and the scores.
-//! - `_gdock_individual`: each individual of each generation, with its genes
-//!   and scores. It is the last category, because it is the largest.
+//! - `_gdock_individual`: the individuals. It is the last category, because
+//!   it is the largest.
 //!
-//! The genes rebuild a decoy from model 2: rotate it by `alpha`, `beta`,
-//! `gamma` around its center, then move it by `x`, `y`, `z`. Model 2 is
-//! already centered on the receptor (`utils::position_ligand`), so the file
-//! needs no input file to rebuild any individual of the run.
+//! The run file holds two models: model 1 is the receptor, and model 2 is the
+//! ligand at its start position. It holds every individual of every
+//! generation, and no score of a model, because it selects none.
+//!
+//! A `models.cif` holds one model for each decoy of the selection, each the
+//! receptor and the docked ligand, and one `_gdock_individual` row for each.
+//! It also has:
+//!
+//! - `_ma_model_group`, `_ma_model_group_link`, `_ma_model_representative`:
+//!   one group for each cluster, with its centre as the representative.
+//! - `_ma_qa_metric`, `_ma_qa_metric_global`: the scores of each model.
+//!
+//! The genes rebuild a decoy from model 2 of the run file: rotate it by
+//! `alpha`, `beta`, `gamma` around its center, then move it by `x`, `y`, `z`.
+//! Model 2 is already centered on the receptor (`utils::position_ligand`), so
+//! the run file needs no input file to rebuild any individual of the run.
 //!
 //! A query tool can then join the files of many runs.
 
@@ -485,27 +496,27 @@ mod modelcif {
         let dataset = |name: String, kind: &str, other: Option<&str>| -> Vec<Value> {
             vec![name.into(), kind.into(), optional(other)]
         };
-        // The first three rows get DECOYS_DATA, RECEPTOR_DATA and
-        // LIGAND_DATA, in this order, because `numbered` counts from 1.
-        let mut data = vec![dataset(
-            "docked decoys".to_string(),
-            "model coordinates",
-            None,
-        )];
+        // The models of the file point at the first rows, so these come
+        // first: `numbered` counts from 1.
+        let mut data = Vec::new();
         match inputs {
+            // A run file holds the two inputs and no decoy.
             Some((receptor, ligand)) => data.extend([
                 dataset(receptor.to_string(), "input structure", None),
                 dataset(ligand.to_string(), "input structure", None),
             ]),
-            // A selection holds no input model, so it names the run file
-            // that holds them instead.
-            None => data.push(dataset(
-                step.expect("a file without inputs is a selection")
-                    .source
-                    .to_string(),
-                "other",
-                Some("the gdock run file that these decoys come from"),
-            )),
+            // A selection holds the decoys, and names the run file that it
+            // read the inputs and the genes from.
+            None => data.extend([
+                dataset("docked decoys".to_string(), "model coordinates", None),
+                dataset(
+                    step.expect("a file without inputs is a selection")
+                        .source
+                        .to_string(),
+                    "other",
+                    Some("the gdock run file that these decoys come from"),
+                ),
+            ]),
         }
         if restraint_pairs > 0 {
             data.push(dataset(
@@ -976,6 +987,20 @@ mod tests {
         // A run file scores no model, so it has no quality metric.
         assert!(block.category("ma_qa_metric").is_none());
         assert!(block.category("ma_model_group").is_none());
+
+        // Each input model points at the dataset of its input file.
+        let data = block.category("ma_data").unwrap();
+        let ids: Vec<&str> = data
+            .rows()
+            .map(|r| r[data.column("id").unwrap()].unwrap())
+            .collect();
+        let models = block.category("ma_model_list").unwrap();
+        for row in models.rows() {
+            let id = row[models.column("data_id").unwrap()].unwrap();
+            let at = ids.iter().position(|d| *d == id).unwrap();
+            let kind = data.rows().nth(at).unwrap()[data.column("content_type").unwrap()];
+            assert_eq!(kind, Some("input structure"));
+        }
 
         // Each input model holds one molecule.
         assert_eq!(model_x(block, 1, "A").len(), receptor.0.len());

@@ -49,8 +49,9 @@ impl Molecule {
     }
 
     /// Give a copy moved by the genes: rotate by `genes[0..3]` around the
-    /// center, then move by `genes[3..6]`. `output.cif` documents this order,
-    /// so a change here changes how the file rebuilds a decoy.
+    /// center, then move by `genes[3..6]`. The README documents this order,
+    /// and `select` rebuilds the decoys of a run file with it, so a change
+    /// here changes how an old run file reads.
     pub fn docked(&self, genes: &[f64]) -> Molecule {
         self.clone()
             .rotate(genes[0], genes[1], genes[2])
