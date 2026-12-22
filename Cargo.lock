@@ -292,6 +292,7 @@ name = "gdock-wasm"
 version = "2.3.0"
 dependencies = [
  "console_error_panic_hook",
+ "flate2",
  "gdock",
  "getrandom",
  "serde",

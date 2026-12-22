@@ -3,7 +3,7 @@ import { render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { ScoreJob } from './ScoreJob';
-import complexRaw from '../../../__fixtures__/2oob.cif?raw';
+import complexRaw from 'virtual:complex-cif';
 
 function makeCifFile(name: string, content: string): File {
   return new File([content], name, { type: 'chemical/x-mmcif' });

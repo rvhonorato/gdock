@@ -191,7 +191,7 @@ pub(crate) fn assign_parameters(atom: &mut Atom) {
 /// Read an mmCIF file into the memory. The reader decompresses a `.gz` file.
 /// This function is not available on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_mmcif(path: &str) -> Result<String, String> {
+pub(crate) fn read_mmcif(path: &str) -> Result<String, String> {
     let file = File::open(path).map_err(|e| format!("{path}: cannot open the file: {e}"))?;
     let mut reader: Box<dyn Read> = if path.ends_with(".gz") {
         Box::new(flate2::read::GzDecoder::new(file))
@@ -438,8 +438,8 @@ mod tests {
     fn read_structure_selects_one_chain() {
         // 2oob.cif also has 134 HETATM records in the chains A and B. The
         // reader removes them and keeps the 924 ATOM records of the partners.
-        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
 
         assert_eq!(receptor.0.len(), 350);
         assert_eq!(ligand.0.len(), 574);
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn read_structure_keeps_atom_fields() {
-        let molecule = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let molecule = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
         let atom = &molecule.0[0];
 
         assert_eq!(atom.name, "N");
@@ -472,21 +472,21 @@ mod tests {
     #[test]
     fn read_structure_takes_only_the_first_model() {
         // 1l2y is an NMR file with 38 models. Each model has 304 atoms.
-        let molecule = read_structure("data/1l2y.cif", None).unwrap();
+        let molecule = read_structure("data/1l2y.cif.gz", None).unwrap();
 
         assert_eq!(molecule.0.len(), 304);
     }
 
     #[test]
     fn read_structure_takes_the_only_chain_without_a_name() {
-        let molecule = read_structure("data/1h59_A.cif", None).unwrap();
+        let molecule = read_structure("data/1h59_A.cif.gz", None).unwrap();
 
         assert_eq!(molecule.0.len(), 424);
     }
 
     #[test]
     fn read_structure_rejects_an_unknown_chain() {
-        let error = read_structure("data/2oob.cif", Some("Z")).unwrap_err();
+        let error = read_structure("data/2oob.cif.gz", Some("Z")).unwrap_err();
 
         assert!(error.contains("no chain 'Z'"), "{error}");
         assert!(error.contains("A, B"), "{error}");
@@ -494,10 +494,10 @@ mod tests {
 
     #[test]
     fn read_structure_needs_a_chain_when_the_file_has_several() {
-        let error = read_structure("data/2oob.cif", None).unwrap_err();
+        let error = read_structure("data/2oob.cif.gz", None).unwrap_err();
 
         assert!(error.contains("more than one chain"), "{error}");
-        assert!(error.contains("data/2oob.cif:A"), "{error}");
+        assert!(error.contains("data/2oob.cif.gz:A"), "{error}");
     }
 
     #[test]
@@ -513,22 +513,19 @@ mod tests {
     #[test]
     fn list_chains_reports_the_atom_chains() {
         let chains = |path: &str| cif::list_chains(&read_mmcif(path).unwrap(), path).unwrap();
-        assert_eq!(chains("data/2oob.cif"), vec!["A", "B"]);
-        assert_eq!(chains("data/1l2y.cif"), vec!["A"]);
+        assert_eq!(chains("data/2oob.cif.gz"), vec!["A", "B"]);
+        assert_eq!(chains("data/1l2y.cif.gz"), vec!["A"]);
     }
 
+    /// The fixtures are gzipped, so the other tests cover the `.gz` path.
+    /// This one covers a plain file.
     #[test]
-    fn read_structure_reads_a_gzip_file() {
-        use std::io::Write;
-
+    fn read_structure_reads_a_plain_file() {
         let dir = crate::utils::get_unique_tempdir();
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("2oob.cif.gz");
-        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        encoder
-            .write_all(&std::fs::read("data/2oob.cif").unwrap())
-            .unwrap();
-        std::fs::write(&path, encoder.finish().unwrap()).unwrap();
+        let path = dir.join("2oob.cif");
+        let text = read_mmcif("data/2oob.cif.gz").unwrap();
+        std::fs::write(&path, text).unwrap();
 
         let molecule = read_structure(path.to_str().unwrap(), Some("B"));
         std::fs::remove_dir_all(&dir).ok();

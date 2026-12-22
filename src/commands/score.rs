@@ -78,7 +78,7 @@ mod tests {
 
     fn input(chain: &str) -> Input {
         Input {
-            path: "data/2oob.cif".to_string(),
+            path: "data/2oob.cif.gz".to_string(),
             chain: Some(chain.to_string()),
         }
     }

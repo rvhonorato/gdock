@@ -217,7 +217,7 @@ mod tests {
     use super::*;
 
     fn inputs() -> (Molecule, Molecule) {
-        let text = std::fs::read_to_string("data/2oob.cif").unwrap();
+        let text = crate::structure::read_mmcif("data/2oob.cif.gz").unwrap();
         (
             read_molecule(&text, "receptor", Some("A")).unwrap(),
             read_molecule(&text, "ligand", Some("B")).unwrap(),
@@ -257,7 +257,7 @@ mod tests {
 
     fn input(chain: &str) -> Input {
         Input {
-            path: "data/2oob.cif".to_string(),
+            path: "data/2oob.cif.gz".to_string(),
             chain: Some(chain.to_string()),
         }
     }
@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(ligand.0.len(), 574);
         assert!(ligand.0.iter().all(|a| a.chainid == "B"));
 
-        let text = std::fs::read_to_string("data/2oob.cif").unwrap();
+        let text = crate::structure::read_mmcif("data/2oob.cif.gz").unwrap();
         let err = read_molecule(&text, "ligand", Some("Z")).unwrap_err();
         assert!(
             err.starts_with("ligand: the file has no chain 'Z'"),

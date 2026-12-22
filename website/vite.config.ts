@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { playwright } from '@vitest/browser-playwright'
 import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
 import type { Plugin } from 'vite'
 
 // The structured data in index.html shows the version of the workspace.
@@ -43,9 +44,26 @@ function gdockVersionInHtml(): Plugin {
   }
 }
 
+// The test fixture is the gzipped mmCIF file in data/, which the Rust tests
+// also use. Git keeps it as a binary file, so its lines never show in a diff.
+// This gives its text to the browser tests, without a copy under src/.
+const FIXTURE = 'virtual:complex-cif'
+
+function complexFixture(): Plugin {
+  return {
+    name: 'complex-fixture',
+    resolveId: id => (id === FIXTURE ? `\0${FIXTURE}` : undefined),
+    load(id) {
+      if (id !== `\0${FIXTURE}`) return
+      const gz = readFileSync(new URL('../data/2oob.cif.gz', import.meta.url))
+      return `export default ${JSON.stringify(gunzipSync(gz).toString('utf8'))}`
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), gdockVersionInHtml()],
+  plugins: [react(), tailwindcss(), gdockVersionInHtml(), complexFixture()],
   base: '/',
   optimizeDeps: {
     exclude: ['gdock-wasm'],
@@ -66,7 +84,7 @@ export default defineConfig({
       },
       {
         // Browser environment: tests that need real WASM + DOM
-        plugins: [react()],
+        plugins: [react(), complexFixture()],
         optimizeDeps: {
           // Keep gdock-wasm unoptimized so import.meta.url points to the real
           // node_modules path and Vite can serve the .wasm file next to it.

@@ -116,7 +116,7 @@ The setup and the commands are in the
 | `py/` | Python bindings |
 | `wasm/` | WebAssembly bindings |
 | `website/` | gdock.org website |
-| `data/` | Test structure files |
+| `data/` | Test structure files, as gzipped mmCIF (`.cif.gz`) |
 | `paper/` | JOSS paper draft |
 | `.forgejo/workflows/` | CI and release workflows |
 

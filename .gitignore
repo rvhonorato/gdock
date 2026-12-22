@@ -148,7 +148,7 @@ calibration/.Rhistory
 benchmark5.5.tgz
 benchmark5.5/
 data/*
-!data/*.cif
+!data/*.cif.gz
 
 # Results
 results/

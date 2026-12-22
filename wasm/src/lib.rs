@@ -269,7 +269,20 @@ mod tests {
     use wasm_bindgen::JsValue;
     use wasm_bindgen_test::*;
 
-    const COMPLEX: &str = include_str!("../../data/2oob.cif");
+    /// The 2oob complex as mmCIF text. The fixture is gzipped, so git keeps
+    /// it as a binary file and its lines never show in a diff.
+    fn complex() -> &'static str {
+        static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        TEXT.get_or_init(|| {
+            use std::io::Read;
+            let gz: &[u8] = include_bytes!("../../data/2oob.cif.gz");
+            let mut text = String::new();
+            flate2::read::GzDecoder::new(gz)
+                .read_to_string(&mut text)
+                .expect("the fixture is a gzip file");
+            text
+        })
+    }
 
     fn chain(id: &str) -> Option<String> {
         Some(id.to_string())
@@ -282,8 +295,8 @@ mod tests {
     fn quick_dock(restraints: &str) -> Value {
         json(
             run_docking(
-                COMPLEX,
-                COMPLEX,
+                complex(),
+                complex(),
                 chain("A"),
                 chain("B"),
                 restraints,
@@ -302,30 +315,30 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn chains_and_residues_of_a_complex() {
-        assert_eq!(list_chains(COMPLEX).unwrap(), ["A", "B"]);
-        let residues = list_residues(COMPLEX, chain("B")).unwrap();
+        assert_eq!(list_chains(complex()).unwrap(), ["A", "B"]);
+        let residues = list_residues(complex(), chain("B")).unwrap();
         assert!(!residues.is_empty());
         assert!(residues.windows(2).all(|w| w[0] < w[1]));
         // Two chains: the chain is needed.
-        assert!(list_residues(COMPLEX, None).is_err());
+        assert!(list_residues(complex(), None).is_err());
     }
 
     #[wasm_bindgen_test]
     fn extract_chain_gives_one_chain() {
-        let ligand = extract_chain(COMPLEX, chain("B")).unwrap();
+        let ligand = extract_chain(complex(), chain("B")).unwrap();
         assert_eq!(list_chains(&ligand).unwrap(), ["B"]);
         // One chain: no chain is needed.
         assert_eq!(
             list_residues(&ligand, None).unwrap(),
-            list_residues(COMPLEX, chain("B")).unwrap()
+            list_residues(complex(), chain("B")).unwrap()
         );
     }
 
     #[wasm_bindgen_test]
     fn score_total_is_the_weighted_sum() {
         let s = score_structures(
-            COMPLEX,
-            COMPLEX,
+            complex(),
+            complex(),
             chain("A"),
             chain("B"),
             0.4,
@@ -341,9 +354,17 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn score_rejects_text_without_atoms() {
-        assert!(
-            score_structures("data_x\n", COMPLEX, None, chain("B"), 0.4, 0.05, 3.4, None).is_err()
-        );
+        assert!(score_structures(
+            "data_x\n",
+            complex(),
+            None,
+            chain("B"),
+            0.4,
+            0.05,
+            3.4,
+            None
+        )
+        .is_err());
     }
 
     #[wasm_bindgen_test]
@@ -376,8 +397,8 @@ mod tests {
     #[wasm_bindgen_test]
     fn dock_rejects_bad_restraints_json() {
         let err = run_docking(
-            COMPLEX,
-            COMPLEX,
+            complex(),
+            complex(),
             chain("A"),
             chain("B"),
             "not json",
@@ -397,8 +418,8 @@ mod tests {
     fn dock_uses_the_energy_weights() {
         let out = json(
             run_docking(
-                COMPLEX,
-                COMPLEX,
+                complex(),
+                complex(),
                 chain("A"),
                 chain("B"),
                 "[[933,6],[936,8]]",
@@ -428,8 +449,8 @@ mod tests {
         // The 2oob chains are in the bound position in this file.
         let restraints = |mode: Option<&str>| {
             generate_restraints(
-                COMPLEX,
-                COMPLEX,
+                complex(),
+                complex(),
                 chain("A"),
                 chain("B"),
                 None,

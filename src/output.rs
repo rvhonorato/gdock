@@ -606,11 +606,11 @@ mod tests {
     fn run_info() -> RunInfo {
         RunInfo {
             receptor: Input {
-                path: "data/2oob.cif".to_string(),
+                path: "data/2oob.cif.gz".to_string(),
                 chain: Some("A".to_string()),
             },
             ligand: Input {
-                path: "data/2oob.cif".to_string(),
+                path: "data/2oob.cif.gz".to_string(),
                 chain: Some("B".to_string()),
             },
             reference: None,
@@ -624,8 +624,8 @@ mod tests {
 
     #[test]
     fn hof_decoys_give_each_decoy_one_time_in_the_sequence_of_the_score() {
-        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
         let hof = hall_of_fame();
 
         // Each decoy is a cluster centre and also one of the best by score.
@@ -641,8 +641,8 @@ mod tests {
 
     #[test]
     fn the_genes_in_the_file_rebuild_the_model() {
-        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
-        let input = read_structure("data/2oob.cif", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let input = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
         let params = DockParams {
             max_generations: 3,
             population_size: 20,
@@ -690,8 +690,8 @@ mod tests {
 
     #[test]
     fn to_cif_writes_the_run_the_models_and_their_rows() {
-        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
         let decoys = hof_decoys(hall_of_fame().entries(), &receptor, &ligand, None);
 
         let individuals: Vec<Individual> = (0..3)
@@ -747,8 +747,8 @@ mod tests {
 
     #[test]
     fn the_modelcif_pointers_name_rows_that_exist() {
-        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
         let reference = crate::evaluator::Evaluator::new(receptor.clone(), ligand.clone());
         let decoys = hof_decoys(
             hall_of_fame().entries(),
@@ -758,7 +758,7 @@ mod tests {
         );
         let run = RunInfo {
             reference: Some(Reference {
-                path: "data/2oob.cif".to_string(),
+                path: "data/2oob.cif.gz".to_string(),
                 receptor_chain: "A".to_string(),
                 ligand_chain: "B".to_string(),
             }),
@@ -831,8 +831,8 @@ mod tests {
 
     #[test]
     fn a_run_without_a_reference_has_no_dockq_metrics() {
-        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
         let decoys = hof_decoys(hall_of_fame().entries(), &receptor, &ligand, None);
         let text = to_cif(&run_info(), &receptor, &decoys, &[]);
         let blocks = cif::parse(&text).unwrap();

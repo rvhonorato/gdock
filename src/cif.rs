@@ -1079,7 +1079,7 @@ mod tests {
     fn the_reader_sees_each_model_of_an_ensemble() {
         // pdbtbx 0.12 refused this file, because the atom ids continue across
         // the models. read_structure still reads the first model only.
-        let text = std::fs::read_to_string("data/1l2y.cif").unwrap();
+        let text = crate::structure::read_mmcif("data/1l2y.cif.gz").unwrap();
         let blocks = parse(&text).unwrap();
         let atoms = blocks[0].category("atom_site").unwrap();
         let model = atoms.column("pdbx_PDB_model_num").unwrap();
@@ -1091,7 +1091,7 @@ mod tests {
 
     #[test]
     fn the_writer_writes_each_item_that_the_reader_reads() {
-        let molecule = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let molecule = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
         let text = molecule.to_cif_string();
         let blocks = parse(&text).unwrap();
         let atoms = blocks[0].category("atom_site").unwrap();
@@ -1112,7 +1112,7 @@ mod tests {
 
     #[test]
     fn a_chain_id_with_more_than_one_character_reads_back_the_same() {
-        let mut molecule = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let mut molecule = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
         for atom in &mut molecule.0 {
             atom.chainid = "AA".to_string();
         }
@@ -1126,7 +1126,7 @@ mod tests {
 
     #[test]
     fn to_cif_string_reads_back_the_same_atoms() {
-        let molecule = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let molecule = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
 
         let text = molecule.to_cif_string();
         let copy = read_molecule(&text, "copy.cif", None).unwrap();
@@ -1146,8 +1146,8 @@ mod tests {
 
     #[test]
     fn write_atom_site_numbers_the_models_and_the_atoms() {
-        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
 
         let mut out = String::new();
         data_block(&mut out, "two_models");
@@ -1170,8 +1170,8 @@ mod tests {
 
     #[test]
     fn the_label_items_are_derived_from_the_author_chains() {
-        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
         let mut out = String::new();
         data_block(&mut out, "test");
         let model = || receptor.0.iter().chain(&ligand.0);
@@ -1197,8 +1197,8 @@ mod tests {
 
     #[test]
     fn write_atoms_writes_the_categories_that_atom_site_points_to() {
-        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
         let mut out = String::new();
         data_block(&mut out, "test");
         write_atoms(&mut out, [&receptor.0, &ligand.0]);
