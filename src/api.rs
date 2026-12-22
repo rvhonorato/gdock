@@ -112,15 +112,10 @@ impl DockRun {
         )
     }
 
-    /// Give the `output.cif` text. The inputs name the files and the chains
-    /// in `_ma_data`.
-    pub fn to_cif(
-        &self,
-        receptor: Input,
-        ligand: Input,
-        reference: Option<Reference>,
-        decoys: &[Decoy],
-    ) -> String {
+    /// Give the run file text: the trace of the run, and the two models that
+    /// rebuild any decoy of it. The inputs name the files and the chains in
+    /// `_ma_data`. [`crate::select`] turns this text into decoys.
+    pub fn to_cif(&self, receptor: Input, ligand: Input, reference: Option<Reference>) -> String {
         let run = RunInfo {
             receptor,
             ligand,
@@ -131,13 +126,7 @@ impl DockRun {
             generations_run: self.generations_run,
             converged_early: self.converged_early,
         };
-        output::to_cif(
-            &run,
-            &self.receptor,
-            &self.ligand,
-            decoys,
-            &self.individuals,
-        )
+        output::to_cif(&run, &self.receptor, &self.ligand, &self.individuals)
     }
 }
 
@@ -309,9 +298,7 @@ mod tests {
     fn to_cif_gives_the_same_output_as_the_cli() {
         let (receptor, ligand) = inputs();
         let run = dock(receptor, ligand, &[(933, 6)], &quick_params());
-        let decoys = run.decoys();
-
-        let text = run.to_cif(input("A"), input("B"), None, &decoys);
+        let text = run.to_cif(input("A"), input("B"), None);
         let blocks = crate::cif::parse(&text).unwrap();
         let block = &blocks[0];
 
@@ -328,10 +315,10 @@ mod tests {
             .find(|r| r[name] == Some("population_size"))
             .unwrap();
         assert_eq!(population[value], Some("20"));
-        // The two input models come before the decoys.
+        // A run file holds the two input models and no decoy.
         assert_eq!(
             block.category("gdock_model").unwrap().row_count(),
-            crate::output::INPUT_MODELS + decoys.len()
+            crate::output::INPUT_MODELS
         );
         assert_eq!(
             block.category("gdock_individual").unwrap().row_count(),

@@ -178,14 +178,6 @@ pub(crate) fn finish_progress(bar: &ProgressBar, generations_run: u64, converged
     println!();
 }
 
-pub(crate) fn clustering(hof_len: usize) {
-    println!(
-        "\n{} Clustering {} Hall-of-Fame structures",
-        brand("🔬"),
-        hof_len.to_string().bold()
-    );
-}
-
 /// Show the decoys as a table. `first` is the model number of the first
 /// decoy in the output file, so a user finds the decoy in a viewer.
 pub(crate) fn model_table(decoys: &[Decoy], has_score: bool, first: usize) {
@@ -225,13 +217,16 @@ pub(crate) fn model_table(decoys: &[Decoy], has_score: bool, first: usize) {
 }
 
 /// Show where the output is.
-pub(crate) fn summary(n_models: usize, n_individuals: usize, path: &Path) {
+pub(crate) fn summary(n_individuals: usize, path: &Path) {
     println!(
-        "\n{} {} models and {} individuals written to {}",
+        "\n{} {} individuals written to {}",
         brand("💾"),
-        n_models.to_string().bold(),
         n_individuals.to_string().bold(),
         path.display().to_string().truecolor(160, 160, 160)
+    );
+    println!(
+        "   {}",
+        "Run `gdock select` on this file to write the models".truecolor(160, 160, 160)
     );
 }
 

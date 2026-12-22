@@ -128,11 +128,14 @@ def test_dock_output_is_the_run_file():
     result = dock(max_generations=2, seed=1)
     output = result["output"]
     assert output.startswith("data_gdock")
-    for category in ("_ma_model_list.", "_ma_qa_metric_global.", "_gdock_individual."):
+    for category in ("_ma_model_list.", "_gdock_individual."):
         assert category in output
-    # One model in `output` for each model in the result.
+    # The run file holds the two input models and no decoy: the genes of
+    # `_gdock_individual` rebuild each decoy from them.
     models = atom_column(output, "pdbx_PDB_model_num")
-    assert len(set(models)) == len(result["models"])
+    assert len(set(models)) == 2
+    assert "input receptor" in output
+    assert "input ligand" in output
     # The inputs are named after the chains.
     assert "receptor:A" in output
     assert "ligand:B" in output

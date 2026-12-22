@@ -148,7 +148,7 @@ struct DockResult {
 ///         - convergedEarly: true if the GA stopped before max_generations
 ///         - models: the output decoys (the cluster centres and the five best
 ///           by score), best score first
-///         - output: the `output.cif` text, as the CLI `run` writes it
+///         - output: the run file text, as the CLI `run` writes it
 ///
 ///     Each model has model (its model number in `output`), scoreRank,
 ///     clusterRank and clusterSize (None if it is not a cluster centre),
@@ -219,7 +219,6 @@ fn dock(
                 input("receptor", receptor_chain),
                 input("ligand", ligand_chain),
                 None,
-                &decoys,
             );
             DockResult {
                 generations_run: run.generations_run,

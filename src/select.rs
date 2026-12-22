@@ -317,12 +317,11 @@ mod tests {
             ..DockParams::default()
         };
         let run = dock(receptor, ligand, &[(933, 6)], &params);
-        let decoys = run.decoys();
         let input = |chain: &str| Input {
             path: "data/2oob.cif.gz".to_string(),
             chain: Some(chain.to_string()),
         };
-        let text = run.to_cif(input("A"), input("B"), None, &decoys);
+        let text = run.to_cif(input("A"), input("B"), None);
         record::read(&text, "run.cif").unwrap()
     }
 

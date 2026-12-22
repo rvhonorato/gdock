@@ -146,7 +146,7 @@ struct DockingOutput {
     converged_early: bool,
     /// The cluster centres and the five best decoys, best score first.
     models: Vec<ModelResult>,
-    /// The `output.cif` text, as the CLI `run` writes it.
+    /// The run file text, as the CLI `run` writes it.
     output: String,
 }
 
@@ -207,7 +207,6 @@ pub fn run_docking(
         input("receptor", receptor_chain),
         input("ligand", ligand_chain),
         None,
-        &decoys,
     );
 
     to_js(&DockingOutput {

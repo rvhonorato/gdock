@@ -337,7 +337,6 @@ mod tests {
     use super::*;
     use crate::api::dock;
     use crate::input::Input;
-    use crate::output::INPUT_MODELS;
     use crate::structure::read_structure;
 
     fn input(chain: &str) -> Input {
@@ -357,8 +356,7 @@ mod tests {
             ..DockParams::default()
         };
         let run = dock(receptor, ligand, &[(933, 6)], &params);
-        let decoys = run.decoys();
-        run.to_cif(input("A"), input("B"), None, &decoys)
+        run.to_cif(input("A"), input("B"), None)
     }
 
     #[test]
@@ -394,37 +392,42 @@ mod tests {
     }
 
     #[test]
-    fn the_record_rebuilds_a_decoy_that_the_file_holds() {
-        let text = run_file();
+    fn the_record_rebuilds_the_decoys_of_the_run() {
+        // The run file holds no decoy coordinates, so this test rebuilds the
+        // decoys of a live run from the file and compares them atom by atom.
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let params = DockParams {
+            max_generations: 2,
+            population_size: 10,
+            ..DockParams::default()
+        };
+        let run = dock(receptor, ligand, &[(933, 6)], &params);
+        let decoys = run.decoys();
+        let text = run.to_cif(input("A"), input("B"), None);
         let record = read(&text, "run.cif").unwrap();
-        let blocks = cif::parse(&text).unwrap();
-        let block = &blocks[0];
 
-        // The first decoy model of the file, and its individual.
-        let models = block.category("gdock_model").unwrap();
-        let row = models.rows().nth(INPUT_MODELS).unwrap();
-        let link = |item: &str| row[models.column(item).unwrap()].unwrap();
-        let generation: u64 = link("generation").parse().unwrap();
-        let individual: usize = link("individual").parse().unwrap();
-        let found = record
-            .individuals
-            .iter()
-            .find(|i| i.entry.generation == generation && i.entry.individual == individual)
-            .unwrap();
-
-        let rebuilt = record.docked(found);
-        let written = cif::read_model(
-            block,
-            "run.cif",
-            INPUT_MODELS + 1,
-            Some(&record.start_ligand.0[0].chainid),
-        )
-        .unwrap();
-        assert_eq!(rebuilt.0.len(), written.0.len());
-        for (a, b) in rebuilt.0.iter().zip(&written.0) {
-            assert!((a.x - b.x).abs() < 1e-3, "{} != {}", a.x, b.x);
-            assert!((a.y - b.y).abs() < 1e-3);
-            assert!((a.z - b.z).abs() < 1e-3);
+        assert!(!decoys.is_empty());
+        for decoy in &decoys {
+            let found = record
+                .individuals
+                .iter()
+                .find(|i| {
+                    i.entry.generation == decoy.entry.generation
+                        && i.entry.individual == decoy.entry.individual
+                })
+                .expect("each decoy has its individual in the file");
+            // The file writes the genes with 8 decimals.
+            for (a, b) in found.entry.genes.iter().zip(&decoy.entry.genes) {
+                assert!((a - b).abs() < 1e-8, "{a} != {b}");
+            }
+            let rebuilt = record.docked(found);
+            assert_eq!(rebuilt.0.len(), decoy.ligand.0.len());
+            for (a, b) in rebuilt.0.iter().zip(&decoy.ligand.0) {
+                assert!((a.x - b.x).abs() < 1e-3, "{} != {}", a.x, b.x);
+                assert!((a.y - b.y).abs() < 1e-3);
+                assert!((a.z - b.z).abs() < 1e-3);
+            }
         }
     }
 
@@ -447,8 +450,7 @@ mod tests {
             false,
             |_, _, _| {},
         );
-        let decoys = run.decoys();
-        let text = run.to_cif(input("A"), input("B"), None, &decoys);
+        let text = run.to_cif(input("A"), input("B"), None);
 
         let record = read(&text, "run.cif").unwrap();
         assert!(record.individuals.iter().all(|i| i.metrics.is_some()));

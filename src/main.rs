@@ -148,7 +148,13 @@ fn main() {
                         .long("output-dir")
                         .short('o')
                         .value_name("DIR")
-                        .help("Directory for output.cif (default: current directory)"),
+                        .help("Directory for the run file (default: current directory)"),
+                )
+                .arg(
+                    clap::Arg::new("plain")
+                        .long("plain")
+                        .help("Write the run file as plain text, not gzip")
+                        .action(clap::ArgAction::SetTrue),
                 )
                 .arg(
                     clap::Arg::new("nproc")
@@ -355,6 +361,7 @@ fn main() {
                 weights,
                 debug_mode,
                 output_dir,
+                plain: sub_m.get_flag("plain"),
             });
         }
         Some(("select", sub_m)) => {
