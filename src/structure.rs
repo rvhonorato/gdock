@@ -11,21 +11,6 @@ use std::io::Read;
 use std::fs::File;
 
 #[derive(Debug, Clone)]
-pub struct Model(pub Vec<Molecule>);
-
-impl Default for Model {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Model {
-    pub fn new() -> Model {
-        Model(Vec::new())
-    }
-}
-
-#[derive(Debug, Clone)]
 pub struct Molecule(pub Vec<Atom>);
 
 #[derive(Debug, Clone)]
@@ -142,16 +127,6 @@ impl Molecule {
         }
         self
     }
-
-    /// Render all atoms as a PDB-format string (for wasm output).
-    pub fn to_pdb_string(&self) -> String {
-        let mut s = String::new();
-        for atom in &self.0 {
-            s.push_str(&atom.to_pdb_string());
-        }
-        s.push_str("END\n");
-        s
-    }
 }
 
 impl Atom {
@@ -178,100 +153,12 @@ impl Atom {
             rmin2_1_4: 0.0,
         }
     }
-    // Function to convert Atom to PDB string format
-    fn to_pdb_string(&self) -> String {
-        format!(
-            "ATOM  {:>5} {:^4}{:>1}{:3} {:>1}{:>4}{:>1}   {:>8.3}{:>8.3}{:>8.3}{:>6.2}{:>6.2}          {:>2}\n",
-            self.serial,
-            self.name,
-            self.altloc,
-            self.resname,
-            self.chainid.chars().next().unwrap_or(' '),
-            self.resseq,
-            self.icode,
-            self.x,
-            self.y,
-            self.z,
-            self.occupancy,
-            self.tempfactor,
-            self.element
-        )
-    }
-
     pub fn distance_to(&self, other: &Atom) -> f64 {
         let dx = self.x - other.x;
         let dy = self.y - other.y;
         let dz = self.z - other.z;
         (dx * dx + dy * dy + dz * dz).sqrt()
     }
-}
-
-/// Parse an ATOM line from a PDB file using fixed-column format
-fn process_atom_line(line: &str) -> Option<Atom> {
-    // ATOM lines must be at least 54 characters (up to Z coordinate)
-    if !line.starts_with("ATOM") || line.len() < 54 {
-        return None;
-    }
-
-    // Helper to safely extract and parse a substring
-    let get_str = |start: usize, end: usize| -> &str {
-        if line.len() >= end {
-            &line[start..end]
-        } else {
-            ""
-        }
-    };
-
-    // Parse using PDB fixed-column positions (1-indexed in spec, 0-indexed in code)
-    let mut atom = Atom::new();
-
-    // Columns 7-11: Atom serial number
-    atom.serial = get_str(6, 11).trim().parse().ok()?;
-
-    // Columns 13-16: Atom name
-    atom.name = get_str(12, 16).trim().to_string();
-
-    // Column 17: Alternate location indicator
-    atom.altloc = get_str(16, 17).chars().next().unwrap_or(' ');
-
-    // Columns 18-20: Residue name
-    atom.resname = get_str(17, 20).trim().to_string();
-
-    // Column 22: Chain identifier
-    atom.chainid = get_str(21, 22).trim().to_string();
-
-    // Columns 23-26: Residue sequence number
-    atom.resseq = get_str(22, 26).trim().parse().ok()?;
-
-    // Column 27: Code for insertions
-    atom.icode = get_str(26, 27).chars().next().unwrap_or(' ');
-
-    // Columns 31-38: X coordinate
-    atom.x = get_str(30, 38).trim().parse().ok()?;
-
-    // Columns 39-46: Y coordinate
-    atom.y = get_str(38, 46).trim().parse().ok()?;
-
-    // Columns 47-54: Z coordinate
-    atom.z = get_str(46, 54).trim().parse().ok()?;
-
-    // Columns 55-60: Occupancy (optional)
-    atom.occupancy = get_str(54, 60).trim().parse().unwrap_or(1.0);
-
-    // Columns 61-66: Temperature factor (optional)
-    atom.tempfactor = get_str(60, 66).trim().parse().unwrap_or(0.0);
-
-    // Columns 77-78: Element symbol (optional)
-    atom.element = get_str(76, 78).trim().to_string();
-
-    // If element is not specified, infer from atom name
-    if atom.element.is_empty() {
-        atom.element = element_from_name(&atom.name);
-    }
-
-    assign_parameters(&mut atom);
-
-    Some(atom)
 }
 
 /// Get the element from the atom name. Use the first character of the name.
@@ -299,39 +186,6 @@ pub(crate) fn assign_parameters(atom: &mut Atom) {
         atom.rmin2_1_4 = toppar::get_rmin2_1_4(v).unwrap_or(0.0);
         atom.charge = toppar::get_charge(v).unwrap_or(0.0);
     }
-}
-
-/// Parse PDB lines from any iterator whose items can be viewed as `&str`.
-/// Accepts both owned `String` (from `BufRead::lines`) and borrowed `&str`
-/// (from `str::lines`), avoiding a per-line allocation in the in-memory path.
-fn parse_lines<S: AsRef<str>, I: Iterator<Item = S>>(lines: I) -> Model {
-    let mut model = Model::new();
-    let mut molecule = Molecule::new();
-    let mut has_model_records = false;
-
-    for line in lines {
-        let line = line.as_ref();
-        if line.starts_with("MODEL") {
-            has_model_records = true;
-            molecule = Molecule::new();
-        } else if line.starts_with("ENDMDL") {
-            model.0.push(molecule.clone());
-            molecule = Molecule::new();
-        } else if let Some(atom) = process_atom_line(line) {
-            molecule.0.push(atom);
-        }
-    }
-
-    if !has_model_records {
-        model.0.push(molecule);
-    }
-
-    model
-}
-
-/// Read a PDB from an in-memory string. Works on all targets including wasm32.
-pub fn read_pdb_from_str(content: &str) -> Model {
-    parse_lines(content.lines())
 }
 
 /// Read an mmCIF file into the memory. The reader decompresses a `.gz` file.
@@ -389,37 +243,12 @@ mod tests {
     use super::*;
     use std::f64::consts::PI;
 
-    /// Minimal two-atom PDB string for round-trip tests.
-    fn sample_pdb() -> &'static str {
-        "ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00  0.00           C\n\
-         ATOM      2  CA  ALA A   2       4.000   5.000   6.000  1.00  0.00           C\n"
-    }
-
-    #[test]
-    fn test_read_pdb_from_str_atom_count() {
-        let model = read_pdb_from_str(sample_pdb());
-        assert_eq!(model.0.len(), 1);
-        assert_eq!(model.0[0].0.len(), 2);
-    }
-
-    #[test]
-    fn test_to_pdb_string_round_trip() {
-        let model = read_pdb_from_str(sample_pdb());
-        let mol = &model.0[0];
-        let rendered = mol.to_pdb_string();
-
-        let model2 = read_pdb_from_str(&rendered);
-        assert_eq!(
-            model2.0[0].0.len(),
-            mol.0.len(),
-            "atom count preserved across round-trip"
-        );
-    }
-
     #[test]
     fn test_combine_molecules_atom_count() {
-        let model = read_pdb_from_str(sample_pdb());
-        let mol = model.0[0].clone();
+        let mol = Molecule(vec![
+            create_test_atom(1.0, 2.0, 3.0),
+            create_test_atom(4.0, 5.0, 6.0),
+        ]);
         let combined = combine_molecules(&mol, &mol);
         assert_eq!(combined.0.len(), mol.0.len() * 2);
     }
@@ -672,20 +501,13 @@ mod tests {
     }
 
     #[test]
-    fn read_structure_rejects_a_pdb_file_name() {
-        let error = read_structure("data/2oob_A.pdb", None).unwrap_err();
-
-        assert!(error.contains("mmCIF only"), "{error}");
-        assert!(error.contains("gemmi convert"), "{error}");
-    }
-
-    #[test]
     fn read_structure_rejects_text_that_is_not_mmcif() {
         let pdb =
             "ATOM      1  N   LEU A 929      26.117  -5.693  15.769  1.00 29.81           N\n";
         let error = cif::read_molecule(pdb, "receptor.pdb", None).unwrap_err();
 
         assert!(error.contains("mmCIF only"), "{error}");
+        assert!(error.contains("gemmi convert"), "{error}");
     }
 
     #[test]

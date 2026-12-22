@@ -198,7 +198,6 @@ fn dock(
         population_size: population_size.unwrap_or(defaults.population_size),
         seed: seed.unwrap_or(defaults.seed),
         weights: EnergyWeights::new(w_vdw, w_elec, w_desolv, w_air, w_clash),
-        ..defaults
     };
 
     // 0 tells rayon to use all available logical CPUs (its default behaviour).
@@ -304,8 +303,7 @@ fn contacts(
 ) -> PyResult<Vec<String>> {
     let receptor = read(receptor_cif, receptor_chain, "receptor")?;
     let ligand = read(ligand_cif, ligand_chain, "ligand")?;
-    let complex = combine_molecules(&receptor, &ligand);
-    let mut contacts: Vec<String> = clustering::calculate_contacts(&complex, cutoff)
+    let mut contacts: Vec<String> = clustering::contacts_between(&receptor, &ligand, cutoff)
         .into_iter()
         .collect();
     contacts.sort();

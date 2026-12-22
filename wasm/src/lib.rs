@@ -194,7 +194,6 @@ pub fn run_docking(
             w_air.unwrap_or(defaults.weights.air),
             w_clash.unwrap_or(defaults.weights.clash),
         ),
-        ..defaults
     };
 
     let run = api::dock(receptor, ligand, &pairs, &params);

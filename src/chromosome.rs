@@ -171,15 +171,13 @@ mod tests {
         assert_eq!(chromosome.genes.len(), 6);
 
         // Rotation angles should be in range [0, 2π]
-        for i in 0..3 {
-            assert!(chromosome.genes[i] >= 0.0);
-            assert!(chromosome.genes[i] <= 2.0 * PI);
+        for gene in &chromosome.genes[..3] {
+            assert!((0.0..=2.0 * PI).contains(gene));
         }
 
         // Translations should be in range [-MAX_DISPLACEMENT, MAX_DISPLACEMENT]
-        for i in 3..6 {
-            assert!(chromosome.genes[i] >= -MAX_DISPLACEMENT);
-            assert!(chromosome.genes[i] <= MAX_DISPLACEMENT);
+        for gene in &chromosome.genes[3..] {
+            assert!((-MAX_DISPLACEMENT..=MAX_DISPLACEMENT).contains(gene));
         }
 
         // Initial fitness values should be zero
@@ -221,23 +219,18 @@ mod tests {
             chromosome.mutate(&mut rng, 0.5);
 
             // Check rotation bounds [0, 2π]
-            for i in 0..3 {
+            for (i, gene) in chromosome.genes.iter().enumerate().take(3) {
                 assert!(
-                    chromosome.genes[i] >= 0.0 && chromosome.genes[i] <= 2.0 * PI,
-                    "Rotation gene {} out of bounds: {}",
-                    i,
-                    chromosome.genes[i]
+                    (0.0..=2.0 * PI).contains(gene),
+                    "Rotation gene {i} out of bounds: {gene}"
                 );
             }
 
             // Check translation bounds [-MAX_DISPLACEMENT, MAX_DISPLACEMENT]
-            for i in 3..6 {
+            for (i, gene) in chromosome.genes.iter().enumerate().skip(3) {
                 assert!(
-                    chromosome.genes[i] >= -MAX_DISPLACEMENT
-                        && chromosome.genes[i] <= MAX_DISPLACEMENT,
-                    "Translation gene {} out of bounds: {}",
-                    i,
-                    chromosome.genes[i]
+                    (-MAX_DISPLACEMENT..=MAX_DISPLACEMENT).contains(gene),
+                    "Translation gene {i} out of bounds: {gene}"
                 );
             }
         }

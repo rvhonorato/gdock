@@ -54,16 +54,9 @@ struct Element {
 /// Type alias for residue coordinate map (chain, resseq) -> list of (x, y, z) coordinates
 type ResidueCoordMap<'a> = HashMap<(&'a str, i16), Vec<(f64, f64, f64)>>;
 
-/// Calculate inter-chain contacts for a structure.
-///
-/// A contact is defined as any pair of residues from different chains
-/// where at least one pair of heavy atoms is within the contact distance.
-///
-/// Returns a set of contact strings in format "chainA resA chainB resB".
-pub fn calculate_contacts(molecule: &Molecule, contact_distance: f64) -> HashSet<String> {
-    // Group atoms by residue (chain + resseq)
+/// Group the heavy atoms of a molecule by residue: (chain, resseq) -> coordinates.
+fn residue_coords(molecule: &Molecule) -> ResidueCoordMap<'_> {
     let mut residues: ResidueCoordMap = HashMap::new();
-
     for atom in &molecule.0 {
         // Skip hydrogen atoms
         if atom.element.trim() == "H" {
@@ -75,7 +68,58 @@ pub fn calculate_contacts(molecule: &Molecule, contact_distance: f64) -> HashSet
             .or_default()
             .push((atom.x, atom.y, atom.z));
     }
+    residues
+}
 
+/// Tell if two residues are in contact: any atom pair within the distance.
+fn residues_touch(a: &[(f64, f64, f64)], b: &[(f64, f64, f64)], contact_distance: f64) -> bool {
+    let square = contact_distance * contact_distance;
+    a.iter().any(|(xa, ya, za)| {
+        b.iter()
+            .any(|(xb, yb, zb)| (xa - xb).powi(2) + (ya - yb).powi(2) + (za - zb).powi(2) <= square)
+    })
+}
+
+/// Calculate the contacts between two molecules: every residue pair that has
+/// one residue in each molecule and at least one heavy-atom pair within the
+/// contact distance.
+///
+/// The molecule gives the side of a residue, so the two inputs can share a
+/// chain id. The receptor residue is always first in the contact string, thus
+/// a contact of the receptor residue 5 with the ligand residue 9 is not the
+/// contact of the receptor residue 9 with the ligand residue 5.
+///
+/// Returns a set of contact strings in format "recChain recRes ligChain ligRes".
+pub fn contacts_between(
+    receptor: &Molecule,
+    ligand: &Molecule,
+    contact_distance: f64,
+) -> HashSet<String> {
+    let receptor_residues = residue_coords(receptor);
+    let ligand_residues = residue_coords(ligand);
+
+    let mut contacts = HashSet::new();
+    for ((rec_chain, rec_res), rec_atoms) in &receptor_residues {
+        for ((lig_chain, lig_res), lig_atoms) in &ligand_residues {
+            if residues_touch(rec_atoms, lig_atoms, contact_distance) {
+                contacts.insert(format!("{rec_chain} {rec_res} {lig_chain} {lig_res}"));
+            }
+        }
+    }
+
+    contacts
+}
+
+/// Calculate inter-chain contacts for a structure.
+///
+/// A contact is defined as any pair of residues from different chains
+/// where at least one pair of heavy atoms is within the contact distance.
+/// The two partners of a complex must thus have different chain ids. Use
+/// [`contacts_between`] when they can share one.
+///
+/// Returns a set of contact strings in format "chainA resA chainB resB".
+pub fn calculate_contacts(molecule: &Molecule, contact_distance: f64) -> HashSet<String> {
+    let residues = residue_coords(molecule);
     let mut contacts = HashSet::new();
     let residue_keys: Vec<_> = residues.keys().collect();
 
@@ -90,24 +134,18 @@ pub fn calculate_contacts(molecule: &Molecule, contact_distance: f64) -> HashSet
                 continue;
             }
 
-            let atoms_a = &residues[residue_keys[i]];
-            let atoms_b = &residues[residue_keys[j]];
-
-            // Check if any atom pair is within contact distance
-            'outer: for (xa, ya, za) in atoms_a {
-                for (xb, yb, zb) in atoms_b {
-                    let dist = ((xa - xb).powi(2) + (ya - yb).powi(2) + (za - zb).powi(2)).sqrt();
-                    if dist <= contact_distance {
-                        // Store contact in canonical order (smaller chain first)
-                        let contact = if chain_a < chain_b {
-                            format!("{} {} {} {}", chain_a, res_a, chain_b, res_b)
-                        } else {
-                            format!("{} {} {} {}", chain_b, res_b, chain_a, res_a)
-                        };
-                        contacts.insert(contact);
-                        break 'outer;
-                    }
-                }
+            if residues_touch(
+                &residues[residue_keys[i]],
+                &residues[residue_keys[j]],
+                contact_distance,
+            ) {
+                // Store contact in canonical order (smaller chain first)
+                let contact = if chain_a < chain_b {
+                    format!("{chain_a} {res_a} {chain_b} {res_b}")
+                } else {
+                    format!("{chain_b} {res_b} {chain_a} {res_a}")
+                };
+                contacts.insert(contact);
             }
         }
     }
@@ -326,6 +364,7 @@ pub fn cluster_contact_sets(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::structure::read_structure;
 
     #[test]
     fn test_clustering_config_default() {
@@ -411,10 +450,48 @@ mod tests {
         assert!(clusters.is_empty());
     }
 
+    /// The same complex with the ligand chain renamed, as two inputs that
+    /// share a chain id.
+    fn same_chain_inputs() -> (Molecule, Molecule) {
+        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let mut ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+        for atom in &mut ligand.0 {
+            atom.chainid = "A".to_string();
+        }
+        (receptor, ligand)
+    }
+
+    #[test]
+    fn contacts_between_ignores_the_chain_id() {
+        let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();
+        let two_chains = contacts_between(&receptor, &ligand, 5.0);
+
+        let (receptor, ligand) = same_chain_inputs();
+        let one_chain = contacts_between(&receptor, &ligand, 5.0);
+
+        assert!(!two_chains.is_empty());
+        // The same residue pairs, so only the chain id of the ligand differs.
+        assert_eq!(two_chains.len(), one_chain.len());
+    }
+
+    #[test]
+    fn contacts_between_keeps_the_receptor_residue_first() {
+        let (receptor, ligand) = same_chain_inputs();
+        let contacts = contacts_between(&receptor, &ligand, 5.0);
+
+        // The receptor residues are numbered from 929, the ligand ones from 1.
+        for contact in &contacts {
+            let parts: Vec<&str> = contact.split_whitespace().collect();
+            assert_eq!(parts.len(), 4, "{contact}");
+            assert!(parts[1].parse::<i16>().unwrap() > 900, "{contact}");
+            assert!(parts[3].parse::<i16>().unwrap() < 100, "{contact}");
+        }
+    }
+
     #[test]
     fn test_calculate_contacts_with_real_data() {
         use crate::structure::combine_molecules;
-        use crate::structure::read_structure;
 
         let receptor = read_structure("data/2oob.cif", Some("A")).unwrap();
         let ligand = read_structure("data/2oob.cif", Some("B")).unwrap();

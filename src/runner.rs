@@ -10,7 +10,7 @@ use crate::constants::{
 use crate::evaluator::{Evaluator, Metrics};
 use crate::hall_of_fame::{HallOfFame, HallOfFameEntry};
 use crate::population::Population;
-use crate::structure::{combine_molecules, Molecule};
+use crate::structure::Molecule;
 
 /// Result returned by [`run_ga`] after the evolution loop completes.
 pub struct GaResult {
@@ -118,8 +118,8 @@ pub fn select_models(
     let contact_sets: Vec<_> = hof_entries
         .iter()
         .map(|e| {
-            let complex = combine_molecules(receptor, &ligand.docked(&e.genes));
-            clustering::calculate_contacts(&complex, cluster_config.contact_distance)
+            let docked = ligand.docked(&e.genes);
+            clustering::contacts_between(receptor, &docked, cluster_config.contact_distance)
         })
         .collect();
     let clusters = clustering::cluster_contact_sets(&contact_sets, &cluster_config);
