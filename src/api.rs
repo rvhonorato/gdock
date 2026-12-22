@@ -14,6 +14,7 @@ use crate::hall_of_fame::HallOfFameEntry;
 use crate::input::{Input, Reference};
 use crate::output::{self, Individual, RunInfo};
 use crate::population::Population;
+use crate::record::RunSummary;
 use crate::restraints::create_ambiguous_restraints_from_pairs;
 use crate::runner::{hof_decoys, run_ga, Decoy};
 use crate::structure::Molecule;
@@ -121,10 +122,12 @@ impl DockRun {
             ligand,
             reference,
             params: self.params.clone(),
-            restraint_pairs: self.restraint_pairs,
-            debug: self.debug,
-            generations_run: self.generations_run,
-            converged_early: self.converged_early,
+            run: RunSummary {
+                restraint_pairs: self.restraint_pairs,
+                generations_run: self.generations_run,
+                converged_early: self.converged_early,
+                debug: self.debug,
+            },
         };
         output::to_cif(&run, &self.receptor, &self.ligand, &self.individuals)
     }

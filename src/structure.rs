@@ -192,7 +192,7 @@ pub(crate) fn assign_parameters(atom: &mut Atom) {
 /// Read an mmCIF file into the memory. The reader decompresses a `.gz` file.
 /// This function is not available on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn read_mmcif(path: &str) -> Result<String, String> {
+pub fn read_mmcif(path: &str) -> Result<String, String> {
     let file = File::open(path).map_err(|e| format!("{path}: cannot open the file: {e}"))?;
     let mut reader: Box<dyn Read> = if path.ends_with(".gz") {
         Box::new(flate2::read::GzDecoder::new(file))

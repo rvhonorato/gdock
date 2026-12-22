@@ -14,7 +14,7 @@ use crate::clustering::ClusteringConfig;
 use crate::constants::EnergyWeights;
 use crate::evaluator::Metrics;
 use crate::hall_of_fame::HallOfFameEntry;
-use crate::output::Individual;
+use crate::output::{self, Individual};
 use crate::similarity::Thresholds;
 use crate::structure::Molecule;
 
@@ -82,21 +82,14 @@ pub struct RunSummary {
 }
 
 impl RunSummary {
-    /// The `_gdock_run` items again, so that a `models.cif` states the run
-    /// that its decoys come from.
+    /// The `_gdock_run` items. The run file and every `models.cif` of it
+    /// state the run the same way, because both write this row.
     pub fn items(&self) -> [(&'static str, Value); 4] {
-        let yes_no = |value: bool| Value::from(if value { "yes" } else { "no" });
         [
-            (
-                "restraint_pairs",
-                Value::from(self.restraint_pairs.to_string()),
-            ),
-            (
-                "generations_run",
-                Value::from(self.generations_run.to_string()),
-            ),
-            ("converged_early", yes_no(self.converged_early)),
-            ("debug", yes_no(self.debug)),
+            ("restraint_pairs", output::text(self.restraint_pairs)),
+            ("generations_run", output::text(self.generations_run)),
+            ("converged_early", output::yes_no(self.converged_early)),
+            ("debug", output::yes_no(self.debug)),
         ]
     }
 }

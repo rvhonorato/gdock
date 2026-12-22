@@ -183,7 +183,7 @@ fn main() {
                             "'rank': the best unique decoys by one term (default); \
                              'cluster': the centre of each FCC cluster",
                         )
-                        .value_parser(["rank", "cluster"])
+                        .value_parser(select::Criterion::NAMES)
                         .default_value("rank"),
                 )
                 .arg(
@@ -198,7 +198,7 @@ fn main() {
                         .long("ordered-by")
                         .value_name("TERM")
                         .help("The term that 'rank' sorts by; lower is better")
-                        .value_parser(["score", "vdw", "elec", "desolv", "air", "clash"])
+                        .value_parser(select::Term::NAMES)
                         .default_value("score"),
                 )
                 .arg(
@@ -369,27 +369,24 @@ fn main() {
                 .get_one::<String>("input")
                 .expect("clap requires this argument")
                 .clone();
-            let content = or_exit(commands::select::read_text(&input));
+            let content = or_exit(gdock::structure::read_mmcif(&input));
             let record = or_exit(gdock::record::read(&content, &input));
 
-            let criterion = match sub_m.get_one::<String>("criterion").map(String::as_str) {
-                Some("cluster") => select::Criterion::Cluster,
-                _ => select::Criterion::Rank,
+            let name = |arg: &str| {
+                sub_m
+                    .get_one::<String>(arg)
+                    .expect("clap gives this argument a default")
             };
+            let criterion = select::Criterion::from_name(name("criterion"))
+                .expect("clap allows only a known criterion");
             // The run file gives the defaults, so a selection with no option
             // repeats what the run itself would do.
             let mut selection = select::Selection::of(&record, criterion);
             if let Some(top) = sub_m.get_one::<usize>("top") {
                 selection.top = *top;
             }
-            selection.term = match sub_m.get_one::<String>("ordered-by").map(String::as_str) {
-                Some("vdw") => select::Term::Vdw,
-                Some("elec") => select::Term::Elec,
-                Some("desolv") => select::Term::Desolv,
-                Some("air") => select::Term::Air,
-                Some("clash") => select::Term::Clash,
-                _ => select::Term::Score,
-            };
+            selection.term =
+                select::Term::from_name(name("ordered-by")).expect("clap allows only a known term");
             if let Some(cutoff) = sub_m.get_one::<f64>("fcc-cutoff") {
                 selection.clustering.fcc_cutoff = *cutoff;
             }

@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -62,14 +62,7 @@ pub fn run(config: RunConfig) {
 
     let eval = reference.as_ref().map(read_evaluator);
 
-    let out_dir = match &output_dir {
-        Some(dir) => {
-            let path = PathBuf::from(dir);
-            fs::create_dir_all(&path).expect("Failed to create output directory");
-            path
-        }
-        None => PathBuf::from("."),
-    };
+    let out_dir = super::out_dir(output_dir.as_deref());
 
     let params = DockParams {
         weights,

@@ -178,16 +178,15 @@ pub(crate) fn finish_progress(bar: &ProgressBar, generations_run: u64, converged
     println!();
 }
 
-/// Show the decoys as a table. `first` is the model number of the first
-/// decoy in the output file, so a user finds the decoy in a viewer.
-pub(crate) fn model_table(decoys: &[Decoy], has_score: bool, first: usize) {
+/// Show the decoys as a table. The model number is the position in `decoys`,
+/// which is the model number in the output file, so a user finds the decoy
+/// in a viewer.
+pub(crate) fn model_table(decoys: &[Decoy]) {
     let has_dockq = decoys.iter().any(|d| d.metrics.is_some());
     println!("\n{}", brand("📊 Models"));
 
     let mut cols = vec![format!("{:>5}", "model")];
-    if has_score {
-        cols.push(format!("{:>8}", "score"));
-    }
+    cols.push(format!("{:>8}", "score"));
     cols.push(format!("{:>4}", "rank"));
     cols.push(format!("{:>12}", "cluster"));
     if has_dockq {
@@ -199,11 +198,8 @@ pub(crate) fn model_table(decoys: &[Decoy], has_score: bool, first: usize) {
     );
 
     for (index, decoy) in decoys.iter().enumerate() {
-        let model = first + index;
-        let mut parts = vec![format!("{model:>5}").bold().to_string()];
-        if has_score {
-            parts.push(format!("{:>8.1}", decoy.entry.fitness));
-        }
+        let mut parts = vec![format!("{:>5}", index + 1).bold().to_string()];
+        parts.push(format!("{:>8.1}", decoy.entry.fitness));
         parts.push(format!("{:>4}", decoy.score_rank));
         let cluster = decoy
             .cluster
@@ -236,24 +232,20 @@ pub(crate) fn done() {
 
 /// What the `select` command is about to do.
 pub(crate) fn selection_header(source: &str, record: &Record, selection: &Selection) {
-    let grey = |s: String| s.truecolor(160, 160, 160);
+    let grey = |s: &str| s.truecolor(160, 160, 160);
     println!(
         "\n{} {} {}",
         brand("🎯 gdock select"),
-        grey(format!("· {}", selection.criterion.as_str())),
-        grey(format!("· {source}"))
+        grey(&format!("· {}", selection.criterion.as_str())),
+        grey(&format!("· {source}"))
     );
     println!(
         "  {}  {} individuals of {} generations",
-        grey("Run      ".to_string()),
+        grey("Run      "),
         record.individuals.len().to_string().bold(),
         (record.run.generations_run + 1).to_string().bold()
     );
-    println!(
-        "  {}  {}",
-        grey("Criteria ".to_string()),
-        selection.details()
-    );
+    println!("  {}  {}", grey("Criteria "), selection.details());
 }
 
 pub(crate) fn selection_summary(n_models: usize, path: &Path) {

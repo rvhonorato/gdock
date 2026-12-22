@@ -51,26 +51,24 @@ use crate::evaluator::Metrics;
 use crate::hall_of_fame::HallOfFameEntry;
 use crate::input::{Input, Reference};
 use crate::population::Population;
-use crate::record::{Record, Settings};
+use crate::record::{Record, RunSummary, Settings};
 use crate::runner::Decoy;
 use crate::select::Selection;
 use crate::structure::Molecule;
 
-/// The settings and the result of a run, for `_gdock_run`.
+/// The inputs, the settings and the result of a run.
 #[derive(Debug)]
 pub struct RunInfo {
     pub receptor: Input,
     pub ligand: Input,
     pub reference: Option<Reference>,
     pub params: DockParams,
-    pub restraint_pairs: usize,
-    pub debug: bool,
-    pub generations_run: u64,
-    pub converged_early: bool,
+    /// The `_gdock_run` row. [`crate::record`] reads it back.
+    pub run: RunSummary,
 }
 
 /// One individual of one generation, for `_gdock_individual`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Individual {
     /// The genes and the scores. `generation` and `individual` give the row.
     pub entry: HallOfFameEntry,
@@ -98,11 +96,11 @@ pub fn individuals(
         })
 }
 
-fn text(value: impl ToString) -> Value {
+pub(crate) fn text(value: impl ToString) -> Value {
     Value::Text(value.to_string())
 }
 
-fn yes_no(value: bool) -> Value {
+pub(crate) fn yes_no(value: bool) -> Value {
     text(if value { "yes" } else { "no" })
 }
 
@@ -156,26 +154,13 @@ fn settings_parameters(s: &Settings) -> Vec<(&'static str, Value, &'static str)>
     ]
 }
 
-impl RunInfo {
-    /// The inputs and the settings are in `_ma_data` and
-    /// `_ma_software_parameter`. These items have no ModelCIF place.
-    fn items(&self) -> [(&'static str, Value); 4] {
-        [
-            ("restraint_pairs", text(self.restraint_pairs)),
-            ("generations_run", text(self.generations_run)),
-            ("converged_early", yes_no(self.converged_early)),
-            ("debug", yes_no(self.debug)),
-        ]
-    }
-}
-
 /// One of the two models that come before the decoys in `atom_site`: the
 /// receptor, and the ligand at its start position. The genes of any
 /// individual rebuild a decoy from them, so the file needs no input file to
 /// do that.
-pub struct InputModel {
+struct InputModel {
     /// The `_gdock_model.kind` value.
-    pub kind: &'static str,
+    kind: &'static str,
     /// The `_ma_model_list.model_type_other_details` value.
     details: &'static str,
     /// The `_ma_data.id` of the dataset of this input.
@@ -184,7 +169,7 @@ pub struct InputModel {
 
 /// The input models, in their `atom_site` sequence. One list, because the
 /// atoms, the `_ma_model_list` rows and the `_gdock_model` rows must agree.
-pub const INPUTS: [InputModel; 2] = [
+const INPUTS: [InputModel; 2] = [
     InputModel {
         kind: "input receptor",
         details: "the receptor as it was read, which never moves",
@@ -199,11 +184,6 @@ pub const INPUTS: [InputModel; 2] = [
 
 /// How many models a run file holds.
 pub const INPUT_MODELS: usize = INPUTS.len();
-
-/// The model number of the first decoy of a `models.cif`. A run file holds
-/// no decoy, and a `models.cif` holds no input, so each file numbers its
-/// models from 1.
-pub const FIRST_MODEL_OF_A_SELECTION: usize = 1;
 
 /// The `_ma_data.id` of the datasets that a model points to. The row order
 /// of `_ma_data` has no meaning, so the rows that a model names come first.
@@ -267,6 +247,10 @@ const INDIVIDUAL_COLUMNS: [&str; 19] = [
     "fnat",
 ];
 
+/// About how many bytes one `_gdock_individual` row takes, to size the
+/// output buffer: 19 fields, most of them a signed number of 4 or 8 decimals.
+const INDIVIDUAL_ROW_BYTES: usize = 176;
+
 /// Write the individuals. A run has tens of thousands of them, so each row
 /// goes straight into `out`, with no `Value` for each field.
 fn write_individuals(out: &mut String, individuals: &[Individual]) {
@@ -320,18 +304,22 @@ pub fn to_cif(
     individuals: &[Individual],
 ) -> String {
     let settings = Settings::of_this_build(run.params.clone());
-    let mut out = String::new();
+    // A run holds tens of thousands of individuals, so the buffer starts
+    // large enough to hold their rows without growing step by step.
+    let mut out = String::with_capacity(individuals.len() * INDIVIDUAL_ROW_BYTES + 64 * 1024);
     cif::write_header(&mut out, &modelcif::DICTIONARY);
     modelcif::write_protocol(
         &mut out,
         &settings,
-        Some((&run.receptor, &run.ligand)),
-        run.restraint_pairs,
-        run.reference.as_ref(),
-        None,
+        run.run.restraint_pairs,
+        &modelcif::Protocol::Run {
+            receptor: &run.receptor,
+            ligand: &run.ligand,
+            reference: run.reference.as_ref(),
+        },
     );
-    cif::write_items(&mut out, "gdock_run", &run.items());
-    modelcif::write_models(&mut out, &INPUTS, &[]);
+    cif::write_items(&mut out, "gdock_run", &run.run.items());
+    modelcif::write_input_models(&mut out);
     // Each input is one molecule, so each is one model of `atom_site`.
     cif::write_atoms(&mut out, [&receptor.0, &start_ligand.0]);
     let rows: Vec<Vec<Value>> = INPUTS
@@ -361,32 +349,29 @@ pub fn to_models_cif(
     decoys: &[Decoy],
     individuals: &[Individual],
 ) -> String {
-    let step = modelcif::SelectionStep { source, selection };
-    let with_metrics = decoys.iter().any(|d| d.metrics.is_some());
+    let protocol = modelcif::Protocol::Selection(modelcif::SelectionStep { source, selection });
     let mut out = String::new();
     cif::write_header(&mut out, &modelcif::DICTIONARY);
     modelcif::write_protocol(
         &mut out,
         &record.settings,
-        None,
         record.run.restraint_pairs,
-        None,
-        Some(&step),
+        &protocol,
     );
     cif::write_items(&mut out, "gdock_run", &record.run.items());
-    modelcif::write_models(&mut out, &[], decoys);
-    modelcif::write_clusters(&mut out, FIRST_MODEL_OF_A_SELECTION, decoys);
+    modelcif::write_decoy_models(&mut out, decoys);
+    modelcif::write_clusters(&mut out, decoys);
     cif::write_atoms(
         &mut out,
         decoys
             .iter()
             .map(|d| record.receptor.0.iter().chain(&d.ligand.0)),
     );
-    modelcif::write_scores(&mut out, FIRST_MODEL_OF_A_SELECTION, with_metrics, decoys);
+    modelcif::write_scores(&mut out, decoys);
     let rows: Vec<Vec<Value>> = decoys
         .iter()
         .enumerate()
-        .map(|(i, d)| model_row(FIRST_MODEL_OF_A_SELECTION + i, d))
+        .map(|(i, d)| model_row(i + 1, d))
         .collect();
     cif::write_loop(&mut out, "gdock_model", &MODEL_COLUMNS, &rows);
     if !individuals.is_empty() {
@@ -400,7 +385,7 @@ pub fn to_models_cif(
 /// The scores in `_ma_qa_metric_global` are copies of the `_gdock_individual`
 /// values, so that a ModelCIF reader finds them in the standard place.
 mod modelcif {
-    use super::{optional, text, Decoy, InputModel, Value, DECOYS_DATA};
+    use super::{optional, text, Decoy, Value, DECOYS_DATA};
     use crate::cif::{self, Dictionary, GDOCK_SOFTWARE_ID};
     use crate::evaluator::Metrics;
     use crate::hall_of_fame::HallOfFameEntry;
@@ -438,20 +423,36 @@ mod modelcif {
         pub selection: &'a Selection,
     }
 
+    /// Which of the two files is being written. The two hold different
+    /// datasets and a different number of steps, so the protocol states
+    /// which one it is instead of leaving a reader to work it out.
+    pub(super) enum Protocol<'a> {
+        /// A run file: it holds the two inputs and no decoy.
+        Run {
+            receptor: &'a Input,
+            ligand: &'a Input,
+            /// The reference complex of the DockQ metrics, if the run has one.
+            reference: Option<&'a Reference>,
+        },
+        /// A `models.cif`: it holds the decoys, and names the run file.
+        Selection(SelectionStep<'a>),
+    }
+
     /// The software, its settings, the datasets and the steps.
     ///
     /// `settings` are the settings of the run, which a `models.cif` takes
-    /// from the run file, not from this build. With a `step`, the file is a
-    /// selection: it names the run file as its dataset and adds the step
-    /// that made it.
+    /// from the run file, not from this build. A selection names the run
+    /// file as its dataset and adds the step that made it.
     pub(super) fn write_protocol(
         out: &mut String,
         settings: &Settings,
-        inputs: Option<(&Input, &Input)>,
         restraint_pairs: usize,
-        reference: Option<&Reference>,
-        step: Option<&SelectionStep>,
+        protocol: &Protocol,
     ) {
+        let step = match protocol {
+            Protocol::Run { .. } => None,
+            Protocol::Selection(step) => Some(step),
+        };
         let groups = [Some(SOFTWARE_GROUP), step.map(|_| SELECTION_GROUP)];
         let software = groups
             .into_iter()
@@ -499,20 +500,26 @@ mod modelcif {
         // The models of the file point at the first rows, so these come
         // first: `numbered` counts from 1.
         let mut data = Vec::new();
-        match inputs {
+        let mut reference = None;
+        match protocol {
             // A run file holds the two inputs and no decoy.
-            Some((receptor, ligand)) => data.extend([
-                dataset(receptor.to_string(), "input structure", None),
-                dataset(ligand.to_string(), "input structure", None),
-            ]),
+            Protocol::Run {
+                receptor,
+                ligand,
+                reference: of_the_run,
+            } => {
+                reference = *of_the_run;
+                data.extend([
+                    dataset(receptor.to_string(), "input structure", None),
+                    dataset(ligand.to_string(), "input structure", None),
+                ]);
+            }
             // A selection holds the decoys, and names the run file that it
             // read the inputs and the genes from.
-            None => data.extend([
+            Protocol::Selection(step) => data.extend([
                 dataset("docked decoys".to_string(), "model coordinates", None),
                 dataset(
-                    step.expect("a file without inputs is a selection")
-                        .source
-                        .to_string(),
+                    step.source.to_string(),
                     "other",
                     Some("the gdock run file that these decoys come from"),
                 ),
@@ -585,50 +592,49 @@ mod modelcif {
         );
     }
 
-    /// One `_ma_model_list` row for each model. Its `ordinal_id` is the
-    /// `pdbx_PDB_model_num` of the model in `atom_site`: the two inputs
-    /// first, then the decoys.
-    pub(super) fn write_models(out: &mut String, inputs: &[InputModel], decoys: &[Decoy]) {
-        let rows = inputs
-            .iter()
-            .map(|input| {
-                vec![
-                    input.kind.into(),
-                    "Other".into(),
-                    input.details.into(),
-                    text(input.data_id),
-                ]
-            })
-            .chain((1..=decoys.len()).map(|n| {
-                vec![
-                    format!("decoy {n}").into(),
-                    "Other".into(),
-                    "docking decoy".into(),
-                    text(DECOYS_DATA),
-                ]
-            }));
-        cif::write_loop(
-            out,
-            "ma_model_list",
-            &[
-                "ordinal_id",
-                "model_name",
-                "model_type",
-                "model_type_other_details",
-                "data_id",
-            ],
-            &numbered(rows),
-        );
+    const MODEL_LIST_COLUMNS: [&str; 5] = [
+        "ordinal_id",
+        "model_name",
+        "model_type",
+        "model_type_other_details",
+        "data_id",
+    ];
+
+    /// The `_ma_model_list` rows of a run file: one for each input model. The
+    /// `ordinal_id` is the `pdbx_PDB_model_num` of the model in `atom_site`.
+    pub(super) fn write_input_models(out: &mut String) {
+        let rows = super::INPUTS.iter().map(|input| {
+            vec![
+                input.kind.into(),
+                "Other".into(),
+                input.details.into(),
+                text(input.data_id),
+            ]
+        });
+        cif::write_loop(out, "ma_model_list", &MODEL_LIST_COLUMNS, &numbered(rows));
+    }
+
+    /// The `_ma_model_list` rows of a `models.cif`: one for each decoy.
+    pub(super) fn write_decoy_models(out: &mut String, decoys: &[Decoy]) {
+        let rows = (1..=decoys.len()).map(|n| {
+            vec![
+                format!("decoy {n}").into(),
+                "Other".into(),
+                "docking decoy".into(),
+                text(DECOYS_DATA),
+            ]
+        });
+        cif::write_loop(out, "ma_model_list", &MODEL_LIST_COLUMNS, &numbered(rows));
     }
 
     /// One model group for each cluster. The file holds only the centre of
     /// each cluster, so the group has one member, and its details give the
     /// cluster size.
-    pub(super) fn write_clusters(out: &mut String, first: usize, decoys: &[Decoy]) {
+    pub(super) fn write_clusters(out: &mut String, decoys: &[Decoy]) {
         let mut centres: Vec<(usize, Cluster)> = decoys
             .iter()
             .enumerate()
-            .filter_map(|(i, d)| d.cluster.map(|c| (first + i, c)))
+            .filter_map(|(i, d)| d.cluster.map(|c| (i + 1, c)))
             .collect();
         centres.sort_by_key(|(_, c)| c.rank);
         // A loop with no rows is not valid CIF.
@@ -766,13 +772,8 @@ mod modelcif {
     /// The scores of each decoy: `_ma_qa_metric` and `_ma_qa_metric_global`.
     /// A metric value cannot be `?`, so a run without a reference has no
     /// DockQ rows at all.
-    pub(super) fn write_scores(
-        out: &mut String,
-        first: usize,
-        with_metrics: bool,
-        decoys: &[Decoy],
-    ) {
-        let reference = if with_metrics {
+    pub(super) fn write_scores(out: &mut String, decoys: &[Decoy]) {
+        let reference = if decoys.iter().any(|d| d.metrics.is_some()) {
             &REFERENCE_SCORES[..]
         } else {
             &[]
@@ -805,7 +806,7 @@ mod modelcif {
             let reference_values = metrics
                 .into_iter()
                 .flat_map(|m| REFERENCE_SCORES.iter().map(move |r| (r.value)(m)));
-            let model = first + n;
+            let model = n + 1;
             scores
                 .chain(reference_values)
                 .enumerate()
@@ -858,10 +859,12 @@ mod tests {
             },
             reference: None,
             params: DockParams::default(),
-            restraint_pairs: 3,
-            debug: false,
-            generations_run: 42,
-            converged_early: true,
+            run: RunSummary {
+                restraint_pairs: 3,
+                generations_run: 42,
+                converged_early: true,
+                debug: false,
+            },
         }
     }
 

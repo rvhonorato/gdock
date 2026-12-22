@@ -10,16 +10,14 @@
 //! ([`crate::similarity`]), so a selection never gives two decoys that the
 //! run would call the same.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use crate::clustering::{self, ClusteringConfig};
-
 use crate::hall_of_fame::HallOfFameEntry;
 use crate::output::Individual;
 use crate::record::Record;
 use crate::runner::{Cluster, Decoy};
 use crate::similarity::{self, Thresholds};
-use crate::structure::Molecule;
 
 /// How to pick the decoys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,11 +29,21 @@ pub enum Criterion {
 }
 
 impl Criterion {
+    /// Every name, for the CLI to accept.
+    pub const NAMES: [&'static str; 2] = ["rank", "cluster"];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Criterion::Rank => "rank",
             Criterion::Cluster => "cluster",
         }
+    }
+
+    /// The criterion of a name of [`Criterion::NAMES`].
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Criterion::Rank, Criterion::Cluster]
+            .into_iter()
+            .find(|c| c.as_str() == name)
     }
 }
 
@@ -51,6 +59,19 @@ pub enum Term {
 }
 
 impl Term {
+    /// Every term, in the sequence of [`Term::NAMES`].
+    pub const ALL: [Term; 6] = [
+        Term::Score,
+        Term::Vdw,
+        Term::Elec,
+        Term::Desolv,
+        Term::Air,
+        Term::Clash,
+    ];
+
+    /// Every name, for the CLI to accept.
+    pub const NAMES: [&'static str; 6] = ["score", "vdw", "elec", "desolv", "air", "clash"];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Term::Score => "score",
@@ -60,6 +81,11 @@ impl Term {
             Term::Air => "air",
             Term::Clash => "clash",
         }
+    }
+
+    /// The term of a name of [`Term::NAMES`].
+    pub fn from_name(name: &str) -> Option<Self> {
+        Term::ALL.into_iter().find(|t| t.as_str() == name)
     }
 
     fn of(self, entry: &HallOfFameEntry) -> f64 {
@@ -177,6 +203,14 @@ pub fn select(record: &Record, selection: &Selection) -> Vec<Decoy> {
     }
 }
 
+/// One individual that a selection kept, before it becomes a decoy.
+struct Candidate {
+    /// Its place in `record.individuals`.
+    index: usize,
+    /// Its place in the order of the term, from 1.
+    score_rank: usize,
+}
+
 /// The individuals in the sequence of one term, best first.
 fn ordered(individuals: &[Individual], term: Term) -> Vec<usize> {
     let mut order: Vec<usize> = (0..individuals.len()).collect();
@@ -187,34 +221,42 @@ fn ordered(individuals: &[Individual], term: Term) -> Vec<usize> {
     order
 }
 
-/// The unique individuals of an ordered list, at most `limit` of them, as
-/// decoys with no coordinates yet. `score_rank` is the place in the order.
-fn unique(individuals: &[Individual], order: &[usize], limit: usize, t: &Thresholds) -> Vec<Decoy> {
-    let genes: Vec<&[f64; 6]> = order.iter().map(|&i| &individuals[i].entry.genes).collect();
-    similarity::unique_indices(genes, limit, t)
+/// The unique individuals of an ordered list, at most `limit` of them. The
+/// genes go in as an iterator, because [`similarity::unique_indices`] stops
+/// at `limit` and a run holds tens of thousands of individuals.
+fn candidates(
+    individuals: &[Individual],
+    order: &[usize],
+    limit: usize,
+    t: &Thresholds,
+) -> Vec<Candidate> {
+    similarity::unique_indices(order.iter().map(|&i| &individuals[i].entry.genes), limit, t)
         .into_iter()
-        .map(|rank| Decoy {
-            entry: individuals[order[rank]].entry.clone(),
-            ligand: Molecule::new(),
+        .map(|rank| Candidate {
+            index: order[rank],
             score_rank: rank + 1,
-            cluster: None,
-            metrics: individuals[order[rank]].metrics,
         })
         .collect()
 }
 
-/// Fill in the coordinates of each decoy from the start ligand.
-fn dock_all(record: &Record, decoys: &mut [Decoy]) {
-    for decoy in decoys.iter_mut() {
-        decoy.ligand = record.start_ligand.docked(&decoy.entry.genes);
+/// The decoy of one candidate, with the coordinates that its genes give.
+fn decoy_of(record: &Record, candidate: &Candidate, cluster: Option<Cluster>) -> Decoy {
+    let individual = &record.individuals[candidate.index];
+    Decoy {
+        entry: individual.entry.clone(),
+        ligand: record.docked(individual),
+        score_rank: candidate.score_rank,
+        cluster,
+        metrics: individual.metrics,
     }
 }
 
 fn by_rank(record: &Record, selection: &Selection) -> Vec<Decoy> {
     let order = ordered(&record.individuals, selection.term);
-    let mut decoys = unique(&record.individuals, &order, selection.top, &selection.niche);
-    dock_all(record, &mut decoys);
-    decoys
+    candidates(&record.individuals, &order, selection.top, &selection.niche)
+        .iter()
+        .map(|candidate| decoy_of(record, candidate, None))
+        .collect()
 }
 
 /// Cluster the best unique candidates, then give the centre of each of the
@@ -222,64 +264,52 @@ fn by_rank(record: &Record, selection: &Selection) -> Vec<Decoy> {
 /// so the clustering sees the same breadth of decoys that the run saw.
 fn by_cluster(record: &Record, selection: &Selection) -> Vec<Decoy> {
     let order = ordered(&record.individuals, Term::Score);
-    let mut pool = unique(
+    let pool = candidates(
         &record.individuals,
         &order,
         selection.pool,
         &selection.niche,
     );
-    dock_all(record, &mut pool);
 
+    // Keep the contacts of each candidate, not its atoms: a pool holds
+    // hundreds of candidates, and each decoy is a molecule of its own. The
+    // receptor is the same for all of them, so its residues are grouped one
+    // time.
+    let receptor = clustering::Receptor::of(&record.receptor);
     let contacts: Vec<_> = pool
         .iter()
-        .map(|d| {
-            clustering::contacts_between(
-                &record.receptor,
-                &d.ligand,
-                selection.clustering.contact_distance,
-            )
+        .map(|candidate| {
+            let ligand = record.docked(&record.individuals[candidate.index]);
+            receptor.contacts_with(&ligand, selection.clustering.contact_distance)
         })
         .collect();
     let clusters = clustering::cluster_contact_sets(&contacts, &selection.clustering);
 
-    // The centre of each cluster, the best score first.
-    let mut centres: Vec<(usize, usize)> = clusters
-        .iter()
-        .map(|c| (c.center_idx, c.size))
-        .collect::<Vec<_>>();
-    centres.sort_by(|a, b| pool[a.0].entry.fitness.total_cmp(&pool[b.0].entry.fitness));
-    let sizes: HashMap<usize, Cluster> = centres
-        .iter()
+    // The centre of each cluster, the best score first. That is already the
+    // output order, so each centre becomes its decoy in one pass.
+    let fitness = |member: usize| record.individuals[pool[member].index].entry.fitness;
+    let mut centres: Vec<(usize, usize)> =
+        clusters.iter().map(|c| (c.center_idx, c.size)).collect();
+    centres.sort_by(|a, b| fitness(a.0).total_cmp(&fitness(b.0)));
+
+    centres
+        .into_iter()
         .take(selection.top)
         .enumerate()
-        .map(|(rank, &(index, size))| {
-            (
-                index,
-                Cluster {
-                    rank: rank + 1,
-                    size,
-                },
-            )
+        .map(|(rank, (member, size))| {
+            let cluster = Cluster {
+                rank: rank + 1,
+                size,
+            };
+            decoy_of(record, &pool[member], Some(cluster))
         })
-        .collect();
-
-    let mut decoys: Vec<Decoy> = pool
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, mut decoy)| {
-            let cluster = sizes.get(&index)?;
-            decoy.cluster = Some(*cluster);
-            Some(decoy)
-        })
-        .collect();
-    decoys.sort_by_key(|d| d.cluster.expect("each decoy is a cluster centre").rank);
-    decoys
+        .collect()
 }
 
 /// The `_gdock_individual` row of each decoy, so that the pointers of
 /// `_gdock_model` name rows that the file holds.
 pub fn individuals_of(record: &Record, decoys: &[Decoy]) -> Vec<Individual> {
-    let wanted: Vec<(u64, usize)> = decoys
+    let wanted: HashSet<(u64, usize)> = decoys
         .iter()
         .map(|d| (d.entry.generation, d.entry.individual))
         .collect();
@@ -287,11 +317,7 @@ pub fn individuals_of(record: &Record, decoys: &[Decoy]) -> Vec<Individual> {
         .individuals
         .iter()
         .filter(|i| wanted.contains(&(i.entry.generation, i.entry.individual)))
-        .map(|i| Individual {
-            entry: i.entry.clone(),
-            restraint_penalty: i.restraint_penalty,
-            metrics: i.metrics,
-        })
+        .cloned()
         .collect()
 }
 
@@ -419,6 +445,20 @@ mod tests {
         for pair in decoys.windows(2) {
             assert!(pair[0].entry.fitness <= pair[1].entry.fitness);
         }
+    }
+
+    #[test]
+    fn every_name_is_the_name_of_a_criterion_or_a_term() {
+        // The CLI takes these lists, so a name that no enum reads would let
+        // the command line accept a value that the selection cannot use.
+        for name in Criterion::NAMES {
+            assert_eq!(Criterion::from_name(name).unwrap().as_str(), name);
+        }
+        for name in Term::NAMES {
+            assert_eq!(Term::from_name(name).unwrap().as_str(), name);
+        }
+        assert_eq!(Term::ALL.len(), Term::NAMES.len());
+        assert!(Term::from_name("rmsd").is_none());
     }
 
     #[test]
