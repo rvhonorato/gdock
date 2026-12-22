@@ -632,51 +632,68 @@ pub(crate) fn first_block<'a>(content: &'a str, source: &str) -> Result<Block<'a
         .expect("parse gives at least one block"))
 }
 
-/// Select the chain to read. If the caller gives no chain, and the file has
-/// one chain, use that chain. In each other condition, give an error. The
-/// error shows the chains of the file.
-fn resolve_chain<'a>(
+/// Select the chains to read. An empty `wanted` means the single chain of the
+/// file, and an error if the file has more than one. Every error shows the
+/// chains of the file.
+fn resolve_chains<'a>(
     chains: &'a [String],
-    chain: Option<&'a str>,
+    wanted: &[&'a str],
     source: &str,
-) -> Result<&'a str, String> {
-    match chain {
-        _ if chains.is_empty() => Err(format!("{source}: the file has no ATOM records")),
-        Some(wanted) if chains.iter().any(|c| c == wanted) => Ok(wanted),
-        Some(wanted) => Err(format!(
-            "{source}: the file has no chain '{wanted}'. It has these chains: {}",
-            chains.join(", ")
-        )),
-        None if chains.len() == 1 => Ok(&chains[0]),
-        None => Err(format!(
-            "{source}: the file has more than one chain ({}). Give one chain, \
-             for example {source}:{}",
-            chains.join(", "),
-            chains[0]
-        )),
+) -> Result<Vec<&'a str>, String> {
+    if chains.is_empty() {
+        return Err(format!("{source}: the file has no ATOM records"));
     }
+    if wanted.is_empty() {
+        return match chains.len() {
+            1 => Ok(vec![&chains[0]]),
+            _ => Err(format!(
+                "{source}: the file has more than one chain ({}). Give the chains, \
+                 for example {source}:{}",
+                chains.join(", "),
+                chains[0]
+            )),
+        };
+    }
+    // Name every missing chain, not only the first one.
+    let missing: Vec<&str> = wanted
+        .iter()
+        .filter(|w| !chains.iter().any(|c| c == *w))
+        .copied()
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "{source}: the file has no chain {}. It has these chains: {}",
+            missing
+                .iter()
+                .map(|c| format!("'{c}'"))
+                .collect::<Vec<String>>()
+                .join(", "),
+            chains.join(", ")
+        ));
+    }
+    Ok(wanted.to_vec())
 }
 
-/// Read one chain of the first model from mmCIF text. The `chain` argument is
-/// an `auth_asym_id` value. Give `None` if the file has one chain.
-pub fn read_molecule(content: &str, source: &str, chain: Option<&str>) -> Result<Molecule, String> {
+/// Read chains of the first model from mmCIF text. The `chains` are
+/// `auth_asym_id` values. An empty slice reads the single chain of the file.
+pub fn read_molecule(content: &str, source: &str, chains: &[&str]) -> Result<Molecule, String> {
     let block = first_block(content, source)?;
     let Some(atoms) = atom_rows(&block, source, None)? else {
         return Err(format!("{source}: the file has no ATOM records"));
     };
-    let chains = atoms.chains();
-    let wanted = resolve_chain(&chains, chain, source)?;
-    molecule_of(&atoms, Some(wanted), source)
+    let in_file = atoms.chains();
+    let wanted = resolve_chains(&in_file, chains, source)?;
+    molecule_of(&atoms, &wanted, source)
 }
 
 /// Read one model of a parsed block, by its `pdbx_PDB_model_num`. With no
-/// `chain`, the model gives all of its chains, in the sequence of the file:
+/// chain, the model gives all of its chains, in the sequence of the file:
 /// a decoy model is then the whole complex.
 pub fn read_model(
     block: &Block,
     source: &str,
     model_num: usize,
-    chain: Option<&str>,
+    chains: &[&str],
 ) -> Result<Molecule, String> {
     let wanted = model_num.to_string();
     let Some(atoms) = atom_rows(block, source, Some(&wanted))? else {
@@ -685,20 +702,21 @@ pub fn read_model(
     if atoms.rows.is_empty() {
         return Err(format!("{source}: the file has no model {model_num}"));
     }
-    let molecule = molecule_of(&atoms, chain, source)?;
+    let molecule = molecule_of(&atoms, chains, source)?;
     // The chain list costs another pass over the rows, so build it only to
-    // report that the model does not hold the chain.
+    // report that the model does not hold the chains.
     if molecule.0.is_empty() {
-        resolve_chain(&atoms.chains(), chain, source)?;
+        resolve_chains(&atoms.chains(), chains, source)?;
     }
     Ok(molecule)
 }
 
-/// The atoms of `rows`, with only `chain` if the caller names one.
-fn molecule_of(rows: &AtomRows, chain: Option<&str>, source: &str) -> Result<Molecule, String> {
+/// The atoms of `rows`, with only the named chains. An empty `wanted` keeps
+/// every chain.
+fn molecule_of(rows: &AtomRows, wanted: &[&str], source: &str) -> Result<Molecule, String> {
     let mut molecule = Molecule::new();
     for (index, row) in rows.rows.iter().enumerate() {
-        if chain.is_none_or(|wanted| rows.chain(row) == wanted) {
+        if wanted.is_empty() || wanted.contains(&rows.chain(row)) {
             molecule
                 .0
                 .push(atom_from_row(&rows.columns, row, index, source)?);
@@ -1125,7 +1143,7 @@ mod tests {
 
     #[test]
     fn the_writer_writes_each_item_that_the_reader_reads() {
-        let molecule = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let molecule = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
         let text = molecule.to_cif_string();
         let blocks = parse(&text).unwrap();
         let atoms = blocks[0].category("atom_site").unwrap();
@@ -1146,13 +1164,13 @@ mod tests {
 
     #[test]
     fn a_chain_id_with_more_than_one_character_reads_back_the_same() {
-        let mut molecule = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let mut molecule = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
         for atom in &mut molecule.0 {
             atom.chainid = "AA".to_string();
         }
 
         let text = molecule.to_cif_string();
-        let copy = read_molecule(&text, "copy.cif", Some("AA")).unwrap();
+        let copy = read_molecule(&text, "copy.cif", &["AA"]).unwrap();
 
         assert_eq!(copy.0.len(), molecule.0.len());
         assert!(copy.0.iter().all(|atom| atom.chainid == "AA"));
@@ -1160,10 +1178,10 @@ mod tests {
 
     #[test]
     fn to_cif_string_reads_back_the_same_atoms() {
-        let molecule = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let molecule = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
 
         let text = molecule.to_cif_string();
-        let copy = read_molecule(&text, "copy.cif", None).unwrap();
+        let copy = read_molecule(&text, "copy.cif", &[]).unwrap();
 
         assert_eq!(copy.0.len(), molecule.0.len());
         for (a, b) in molecule.0.iter().zip(&copy.0) {
@@ -1180,8 +1198,8 @@ mod tests {
 
     #[test]
     fn write_atom_site_numbers_the_models_and_the_atoms() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let mut out = String::new();
         data_block(&mut out, "two_models");
@@ -1198,14 +1216,14 @@ mod tests {
         assert_eq!(fields.last(), Some(&"2"));
 
         // gdock reads the first model only.
-        let copy = read_molecule(&out, "two.cif", None).unwrap();
+        let copy = read_molecule(&out, "two.cif", &[]).unwrap();
         assert_eq!(copy.0.len(), receptor.0.len());
     }
 
     #[test]
     fn the_label_items_are_derived_from_the_author_chains() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         let mut out = String::new();
         data_block(&mut out, "test");
         let model = || receptor.0.iter().chain(&ligand.0);
@@ -1231,8 +1249,8 @@ mod tests {
 
     #[test]
     fn write_atoms_writes_the_categories_that_atom_site_points_to() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         let mut out = String::new();
         data_block(&mut out, "test");
         write_atoms(&mut out, [&receptor.0, &ligand.0]);

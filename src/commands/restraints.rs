@@ -55,8 +55,8 @@ mod tests {
 
     #[test]
     fn test_find_interface_pairs_with_test_data() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let pairs = find_interface_pairs(&receptor, &ligand, 5.0);
 
@@ -71,8 +71,8 @@ mod tests {
 
     #[test]
     fn test_find_interface_pairs_cutoff_effect() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let pairs_5a = find_interface_pairs(&receptor, &ligand, 5.0);
         let pairs_10a = find_interface_pairs(&receptor, &ligand, 10.0);
@@ -86,8 +86,8 @@ mod tests {
 
     #[test]
     fn test_find_unambiguous_pairs_one_per_receptor_residue() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let unambig = find_unambiguous_pairs(&receptor, &ligand, 5.0);
 
@@ -113,8 +113,8 @@ mod tests {
 
     #[test]
     fn test_find_unambiguous_pairs_fewer_than_ambig() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let ambig = find_interface_pairs(&receptor, &ligand, 5.0);
         let unambig = find_unambiguous_pairs(&receptor, &ligand, 5.0);

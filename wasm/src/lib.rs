@@ -23,7 +23,8 @@ fn start() {
 
 /// Read one chain of mmCIF text. `label` names the input in the error.
 fn read(cif: &str, chain: Option<&str>, label: &str) -> Result<Molecule, JsValue> {
-    api::read_molecule(cif, label, chain).map_err(|e| JsValue::from_str(&e))
+    let chains: Vec<&str> = chain.into_iter().collect();
+    api::read_molecule(cif, label, &chains).map_err(|e| JsValue::from_str(&e))
 }
 
 fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
@@ -204,7 +205,7 @@ pub fn run_docking(
     // The browser gives text, not files, so the inputs have generic names.
     let input = |name: &str, chain: Option<String>| Input {
         path: name.to_string(),
-        chain,
+        chains: chain.into_iter().collect(),
     };
 
     to_js(&DockingOutput {

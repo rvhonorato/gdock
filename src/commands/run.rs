@@ -5,7 +5,7 @@ use std::path::Path;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
-use super::{or_exit, read_evaluator, read_or_exit};
+use super::{inputs_of, or_exit, read_evaluator, read_or_exit, warn_about_unused_chains};
 use crate::api::{self, DockParams, DockRun};
 use crate::constants::EnergyWeights;
 use crate::evaluator::{self, Metrics};
@@ -42,6 +42,11 @@ pub fn run(config: RunConfig) {
 
     let receptor = read_or_exit(&receptor_input);
     let ligand = read_or_exit(&ligand_input);
+    warn_about_unused_chains(&inputs_of(
+        &receptor_input,
+        &ligand_input,
+        reference.as_ref(),
+    ));
 
     // Only for the header. The API builds its own list for the run.
     let num_restraints =

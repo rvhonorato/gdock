@@ -335,8 +335,8 @@ mod tests {
     }
 
     fn record_of(max_generations: u64, population_size: u64) -> Record {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         let params = DockParams {
             max_generations,
             population_size,
@@ -345,7 +345,7 @@ mod tests {
         let run = dock(receptor, ligand, &[(933, 6)], &params);
         let input = |chain: &str| Input {
             path: "data/2oob.cif.gz".to_string(),
-            chain: Some(chain.to_string()),
+            chains: vec![chain.to_string()],
         };
         let text = run.to_cif(input("A"), input("B"), None);
         record::read(&text, "run.cif").unwrap()

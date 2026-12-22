@@ -21,8 +21,12 @@ use rayon::ThreadPoolBuilder;
 use serde::Serialize;
 
 /// Read one chain of mmCIF text. `label` names the input in the error.
+///
+/// The library reads several chains per partner now. The Python API still
+/// takes one chain: its own form is still to be decided.
 fn read(cif: &str, chain: Option<&str>, label: &str) -> PyResult<Molecule> {
-    api::read_molecule(cif, label, chain).map_err(PyValueError::new_err)
+    let chains: Vec<&str> = chain.into_iter().collect();
+    api::read_molecule(cif, label, &chains).map_err(PyValueError::new_err)
 }
 
 /// Convert a serializable value to a Python object through JSON.
@@ -213,7 +217,7 @@ fn run(
             // Python gives text, not files, so the inputs have generic names.
             let input = |name: &str, chain: Option<&str>| Input {
                 path: name.to_string(),
-                chain: chain.map(str::to_string),
+                chains: chain.into_iter().map(str::to_string).collect(),
             };
             RunResult {
                 generations_run: run.generations_run,

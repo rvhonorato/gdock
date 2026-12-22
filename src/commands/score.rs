@@ -1,4 +1,4 @@
-use super::{read_evaluator, read_or_exit};
+use super::{inputs_of, read_evaluator, read_or_exit, warn_about_unused_chains};
 use crate::api;
 use crate::constants::EnergyWeights;
 use crate::fitness;
@@ -15,6 +15,11 @@ pub fn score(
 ) {
     let receptor = read_or_exit(&receptor_input);
     let ligand = read_or_exit(&ligand_input);
+    warn_about_unused_chains(&inputs_of(
+        &receptor_input,
+        &ligand_input,
+        reference.as_ref(),
+    ));
 
     let mut columns = vec!["score", "vdw", "elec", "desolv", "clash"];
     if restraint_pairs.is_some() {
@@ -81,7 +86,7 @@ mod tests {
     fn input(chain: &str) -> Input {
         Input {
             path: "data/2oob.cif.gz".to_string(),
-            chain: Some(chain.to_string()),
+            chains: vec![chain.to_string()],
         }
     }
 

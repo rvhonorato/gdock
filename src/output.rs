@@ -850,11 +850,11 @@ mod tests {
         RunInfo {
             receptor: Input {
                 path: "data/2oob.cif.gz".to_string(),
-                chain: Some("A".to_string()),
+                chains: vec!["A".to_string()],
             },
             ligand: Input {
                 path: "data/2oob.cif.gz".to_string(),
-                chain: Some("B".to_string()),
+                chains: vec!["B".to_string()],
             },
             reference: None,
             params: DockParams::default(),
@@ -883,8 +883,8 @@ mod tests {
 
     #[test]
     fn the_input_models_of_the_file_are_the_inputs_of_the_run() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let input = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let input = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         let params = DockParams {
             max_generations: 3,
             population_size: 20,
@@ -913,8 +913,8 @@ mod tests {
 
     #[test]
     fn to_cif_writes_the_run_the_inputs_and_their_rows() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let individuals: Vec<Individual> = (0..3)
             .map(|index| Individual {
@@ -1080,8 +1080,8 @@ mod tests {
         criterion: crate::select::Criterion,
         with_reference: bool,
     ) -> (crate::record::Record, Selection, Vec<Decoy>) {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         let reference = with_reference
             .then(|| crate::evaluator::Evaluator::new(receptor.clone(), ligand.clone()));
         let params = DockParams {

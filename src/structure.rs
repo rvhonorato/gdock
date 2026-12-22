@@ -271,11 +271,12 @@ pub fn read_mmcif(path: &str) -> Result<String, String> {
     Ok(content)
 }
 
-/// Read one chain from an mmCIF file (`.cif` or `.cif.gz`). This function is
-/// not available on wasm32.
+/// Read chains from an mmCIF file (`.cif` or `.cif.gz`). An empty `chains`
+/// reads the single chain of the file. This function is not available on
+/// wasm32.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn read_structure(path: &str, chain: Option<&str>) -> Result<Molecule, String> {
-    cif::read_molecule(&read_mmcif(path)?, path, chain)
+pub fn read_structure(path: &str, chains: &[&str]) -> Result<Molecule, String> {
+    cif::read_molecule(&read_mmcif(path)?, path, chains)
 }
 
 /// Combine receptor and ligand atoms into a single Molecule.
@@ -537,16 +538,34 @@ mod tests {
     fn read_structure_selects_one_chain() {
         // 2oob.cif also has 134 HETATM records in the chains A and B. The
         // reader removes them and keeps the 924 ATOM records of the partners.
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         assert_eq!(receptor.0.len(), 350);
         assert_eq!(ligand.0.len(), 574);
     }
 
     #[test]
+    fn read_structure_selects_several_chains() {
+        // One partner of two chains: the atoms of both, in file order.
+        let partner = read_structure("data/2oob.cif.gz", &["A", "B"]).unwrap();
+
+        assert_eq!(partner.0.len(), 350 + 574);
+        assert_eq!(partner.0[0].chainid, "A");
+        assert_eq!(partner.0[350].chainid, "B");
+    }
+
+    #[test]
+    fn read_structure_names_every_chain_that_the_file_does_not_have() {
+        let error = read_structure("data/2oob.cif.gz", &["A", "Y", "Z"]).unwrap_err();
+
+        assert!(error.contains("'Y', 'Z'"), "{error}");
+        assert!(error.contains("A, B"), "{error}");
+    }
+
+    #[test]
     fn read_structure_keeps_atom_fields() {
-        let molecule = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let molecule = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
         let atom = &molecule.0[0];
 
         assert_eq!(atom.name, "N");
@@ -571,21 +590,21 @@ mod tests {
     #[test]
     fn read_structure_takes_only_the_first_model() {
         // 1l2y is an NMR file with 38 models. Each model has 304 atoms.
-        let molecule = read_structure("data/1l2y.cif.gz", None).unwrap();
+        let molecule = read_structure("data/1l2y.cif.gz", &[]).unwrap();
 
         assert_eq!(molecule.0.len(), 304);
     }
 
     #[test]
     fn read_structure_takes_the_only_chain_without_a_name() {
-        let molecule = read_structure("data/1h59_A.cif.gz", None).unwrap();
+        let molecule = read_structure("data/1h59_A.cif.gz", &[]).unwrap();
 
         assert_eq!(molecule.0.len(), 424);
     }
 
     #[test]
     fn read_structure_rejects_an_unknown_chain() {
-        let error = read_structure("data/2oob.cif.gz", Some("Z")).unwrap_err();
+        let error = read_structure("data/2oob.cif.gz", &["Z"]).unwrap_err();
 
         assert!(error.contains("no chain 'Z'"), "{error}");
         assert!(error.contains("A, B"), "{error}");
@@ -593,7 +612,7 @@ mod tests {
 
     #[test]
     fn read_structure_needs_a_chain_when_the_file_has_several() {
-        let error = read_structure("data/2oob.cif.gz", None).unwrap_err();
+        let error = read_structure("data/2oob.cif.gz", &[]).unwrap_err();
 
         assert!(error.contains("more than one chain"), "{error}");
         assert!(error.contains("data/2oob.cif.gz:A"), "{error}");
@@ -603,7 +622,7 @@ mod tests {
     fn read_structure_rejects_text_that_is_not_mmcif() {
         let pdb =
             "ATOM      1  N   LEU A 929      26.117  -5.693  15.769  1.00 29.81           N\n";
-        let error = cif::read_molecule(pdb, "receptor.pdb", None).unwrap_err();
+        let error = cif::read_molecule(pdb, "receptor.pdb", &[]).unwrap_err();
 
         assert!(error.contains("mmCIF only"), "{error}");
         assert!(error.contains("gemmi convert"), "{error}");
@@ -626,7 +645,7 @@ mod tests {
         let text = read_mmcif("data/2oob.cif.gz").unwrap();
         std::fs::write(&path, text).unwrap();
 
-        let molecule = read_structure(path.to_str().unwrap(), Some("B"));
+        let molecule = read_structure(path.to_str().unwrap(), &["B"]);
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(molecule.unwrap().0.len(), 574);
     }
@@ -634,7 +653,7 @@ mod tests {
     #[test]
     fn read_structure_reports_a_missing_item() {
         let text = "data_x\nloop_\n_atom_site.id\n_atom_site.Cartn_x\n1 1.0\n";
-        let error = cif::read_molecule(text, "x.cif", None).unwrap_err();
+        let error = cif::read_molecule(text, "x.cif", &[]).unwrap_err();
 
         assert!(error.contains("no label_atom_id item"), "{error}");
     }
@@ -645,7 +664,7 @@ mod tests {
                     _atom_site.label_comp_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n\
                     _atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n\
                     ATOM CA ALA A 1 1.0 abc 3.0\n";
-        let error = cif::read_molecule(text, "x.cif", None).unwrap_err();
+        let error = cif::read_molecule(text, "x.cif", &[]).unwrap_err();
 
         assert!(error.contains("row 1"), "{error}");
         assert!(error.contains("Cartn_y value 'abc'"), "{error}");
@@ -653,7 +672,7 @@ mod tests {
 
     #[test]
     fn read_structure_reports_a_cif_syntax_error() {
-        let error = cif::read_molecule("data_x\n_t.a 'open\n", "x.cif", None).unwrap_err();
+        let error = cif::read_molecule("data_x\n_t.a 'open\n", "x.cif", &[]).unwrap_err();
 
         assert!(
             error.contains("x.cif: cannot read the mmCIF file: line 2"),
@@ -663,7 +682,7 @@ mod tests {
 
     #[test]
     fn read_structure_reports_a_missing_file() {
-        let error = read_structure("data/does_not_exist.cif", None).unwrap_err();
+        let error = read_structure("data/does_not_exist.cif", &[]).unwrap_err();
 
         assert!(error.contains("cannot open the file"), "{error}");
     }

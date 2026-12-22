@@ -203,8 +203,8 @@ mod tests {
     fn inputs() -> (Molecule, Molecule) {
         let text = crate::structure::read_mmcif("data/2oob.cif.gz").unwrap();
         (
-            read_molecule(&text, "receptor", Some("A")).unwrap(),
-            read_molecule(&text, "ligand", Some("B")).unwrap(),
+            read_molecule(&text, "receptor", &["A"]).unwrap(),
+            read_molecule(&text, "ligand", &["B"]).unwrap(),
         )
     }
 
@@ -243,7 +243,7 @@ mod tests {
     fn input(chain: &str) -> Input {
         Input {
             path: "data/2oob.cif.gz".to_string(),
-            chain: Some(chain.to_string()),
+            chains: vec![chain.to_string()],
         }
     }
 
@@ -254,7 +254,7 @@ mod tests {
         assert!(ligand.0.iter().all(|a| a.chainid == "B"));
 
         let text = crate::structure::read_mmcif("data/2oob.cif.gz").unwrap();
-        let err = read_molecule(&text, "ligand", Some("Z")).unwrap_err();
+        let err = read_molecule(&text, "ligand", &["Z"]).unwrap_err();
         assert!(
             err.starts_with("ligand: the file has no chain 'Z'"),
             "{err}"
