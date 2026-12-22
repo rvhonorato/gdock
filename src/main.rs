@@ -4,54 +4,34 @@ use gdock::constants::{
     DEFAULT_W_AIR, DEFAULT_W_CLASH, DEFAULT_W_DESOLV, DEFAULT_W_ELEC, DEFAULT_W_VDW,
 };
 use gdock::input;
+use gdock::restraints;
 use gdock::select;
 
 use clap::Command;
-use std::fs::File;
-use std::io::prelude::*;
 
-/// Helper to parse restraint pairs from string format "rec1:lig1,rec2:lig2,..."
-fn parse_restraints(restraints_str: &str) -> Result<Vec<(i32, i32)>, String> {
-    restraints_str
-        .split(',')
-        .filter(|pair| !pair.trim().is_empty())
-        .map(|pair| {
-            let parts: Vec<&str> = pair.trim().split(':').collect();
-            if parts.len() != 2 {
-                return Err(format!(
-                    "Invalid restraint format: '{}'. Expected format: 'receptor:ligand'",
-                    pair
-                ));
-            }
-            let rec = parts[0]
-                .trim()
-                .parse::<i32>()
-                .map_err(|_| format!("Invalid receptor residue number: '{}'", parts[0]))?;
-            let lig = parts[1]
-                .trim()
-                .parse::<i32>()
-                .map_err(|_| format!("Invalid ligand residue number: '{}'", parts[1]))?;
-            Ok((rec, lig))
-        })
-        .collect()
+/// Read restraint pairs from a file of `A.3:B.6` pairs, one to a line or
+/// separated by commas.
+fn parse_restraints_file(restraints_file_path: &str) -> Result<Vec<restraints::Pair>, String> {
+    let contents = std::fs::read_to_string(restraints_file_path)
+        .map_err(|e| format!("Cannot open restraints file '{restraints_file_path}': {e}"))?;
+    restraints::parse_pairs(&contents)
 }
 
-/// Helper functions to parse restraints pair from a file
-fn parse_restraints_file(restraints_file_path: &str) -> Result<Vec<(i32, i32)>, String> {
-    let mut file = File::open(restraints_file_path).map_err(|e| {
-        format!(
-            "Cannot open restraints file '{}': {}",
-            restraints_file_path, e
-        )
-    })?;
-    let mut contents = String::new();
-    file.read_to_string(&mut contents).map_err(|e| {
-        format!(
-            "Cannot read restraints file '{}': {}",
-            restraints_file_path, e
-        )
-    })?;
-    parse_restraints(&contents)
+/// Read the `--restraints` value: a HADDOCK `.tbl` file, a file of pairs, or
+/// the pairs themselves. The two inputs give the chains of each partner, which
+/// a `.tbl` needs.
+fn read_restraints(
+    value: &str,
+    receptor: &input::Input,
+    ligand: &input::Input,
+) -> Vec<restraints::Pair> {
+    if value.ends_with(".tbl") {
+        return commands::restraints::tbl_to_pairs(value, receptor, ligand);
+    }
+    if std::path::Path::new(value).is_file() {
+        return or_exit(parse_restraints_file(value));
+    }
+    or_exit(restraints::parse_pairs(value))
 }
 
 fn required_input(matches: &clap::ArgMatches, name: &str) -> input::Input {
@@ -320,13 +300,7 @@ fn main() {
             }
 
             let restraints_arg = sub_m.get_one::<String>("restraints").unwrap();
-            let restraint_pairs = if restraints_arg.ends_with(".tbl") {
-                commands::restraints::tbl_to_pairs(restraints_arg)
-            } else if std::path::Path::new(restraints_arg).is_file() {
-                or_exit(parse_restraints_file(restraints_arg))
-            } else {
-                or_exit(parse_restraints(restraints_arg))
-            };
+            let restraint_pairs = read_restraints(restraints_arg, &receptor, &ligand);
 
             let weights = constants::EnergyWeights::new(
                 sub_m
@@ -412,14 +386,9 @@ fn main() {
             let ligand = required_input(sub_m, "ligand");
             let reference = sub_m.get_one::<input::Reference>("reference").cloned();
 
-            let restraint_pairs = sub_m.get_one::<String>("restraints").map(|s| {
-                let result = if std::path::Path::new(s).is_file() {
-                    parse_restraints_file(s)
-                } else {
-                    parse_restraints(s)
-                };
-                or_exit(result)
-            });
+            let restraint_pairs = sub_m
+                .get_one::<String>("restraints")
+                .map(|value| read_restraints(value, &receptor, &ligand));
 
             let weights = constants::EnergyWeights::new(
                 sub_m
@@ -466,36 +435,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_restraints_single() {
-        let pairs = parse_restraints("10:45").unwrap();
-        assert_eq!(pairs, vec![(10, 45)]);
+    fn parse_restraints_file_reads_the_pairs_of_a_file() {
+        let dir = gdock::utils::get_unique_tempdir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("restraints.txt");
+        std::fs::write(&path, "A.10:B.45\nA.15:B.50\n").unwrap();
+
+        let pairs = parse_restraints_file(path.to_str().unwrap()).unwrap();
+
+        assert_eq!(restraints::format_pairs(&pairs), "A.10:B.45,A.15:B.50");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn test_parse_restraints_multiple() {
-        let pairs = parse_restraints("10:45,15:50,20:55").unwrap();
-        assert_eq!(pairs, vec![(10, 45), (15, 50), (20, 55)]);
-    }
+    fn parse_restraints_file_reports_a_missing_file() {
+        let error = parse_restraints_file("does_not_exist.txt").unwrap_err();
 
-    #[test]
-    fn test_parse_restraints_with_spaces() {
-        let pairs = parse_restraints("10:45, 15:50 , 20:55").unwrap();
-        assert_eq!(pairs, vec![(10, 45), (15, 50), (20, 55)]);
-    }
-
-    #[test]
-    fn test_parse_restraints_invalid_format() {
-        let result = parse_restraints("10-45");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Invalid restraint format"));
-    }
-
-    #[test]
-    fn test_parse_restraints_invalid_number() {
-        let result = parse_restraints("abc:45");
-        assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .contains("Invalid receptor residue number"));
+        assert!(error.contains("Cannot open restraints file"), "{error}");
     }
 }

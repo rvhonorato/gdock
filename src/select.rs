@@ -342,7 +342,12 @@ mod tests {
             population_size,
             ..DockParams::default()
         };
-        let run = dock(receptor, ligand, &[(933, 6)], &params);
+        let run = dock(
+            receptor,
+            ligand,
+            &crate::restraints::parse_pairs("A.933:B.6").unwrap(),
+            &params,
+        );
         let input = |chain: &str| Input {
             path: "data/2oob.cif.gz".to_string(),
             chains: vec![chain.to_string()],

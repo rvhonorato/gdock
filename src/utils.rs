@@ -2,37 +2,6 @@ use crate::structure;
 use rand::distr::{Alphanumeric, SampleString};
 use std::path::PathBuf;
 
-pub fn generate_restraints(
-    molecule1: &structure::Molecule,
-    molecule2: &structure::Molecule,
-) -> (Vec<i16>, Vec<i16>) {
-    let mut restraints_a = Vec::new();
-    let mut restraints_b = Vec::new();
-
-    // Calculate the distances between all atoms of molecule a and b
-    for atom1 in &molecule1.0 {
-        for atom2 in &molecule2.0 {
-            let dist = structure::distance(atom1, atom2);
-            if dist < 5.0 {
-                restraints_a.push(atom1.resseq);
-                restraints_b.push(atom2.resseq);
-            }
-        }
-    }
-
-    // Remove duplicates
-    restraints_a.sort();
-    restraints_a.dedup();
-
-    restraints_b.sort();
-    restraints_b.dedup();
-
-    println!("Restraints A: {:?}", restraints_a);
-    println!("Restraints B: {:?}", restraints_b);
-
-    (restraints_a, restraints_b)
-}
-
 // Generate a unique string
 pub fn unique_str() -> String {
     Alphanumeric.sample_string(&mut rand::rng(), 16)
@@ -173,65 +142,5 @@ mod tests {
         assert!((cx - rx).abs() < 1e-10);
         assert!((cy - ry).abs() < 1e-10);
         assert!((cz - rz).abs() < 1e-10);
-    }
-
-    #[test]
-    fn test_generate_restraints_within_distance() {
-        let mut mol_a = structure::Molecule::new();
-        let mut atom1 = create_test_atom(0.0, 0.0, 0.0);
-        atom1.resseq = 1;
-        mol_a.0.push(atom1);
-
-        let mut mol_b = structure::Molecule::new();
-        let mut atom2 = create_test_atom(3.0, 0.0, 0.0); // Distance = 3.0, within 5.0
-        atom2.resseq = 10;
-        mol_b.0.push(atom2);
-
-        let (rest_a, rest_b) = generate_restraints(&mol_a, &mol_b);
-
-        assert_eq!(rest_a.len(), 1);
-        assert_eq!(rest_b.len(), 1);
-        assert_eq!(rest_a[0], 1);
-        assert_eq!(rest_b[0], 10);
-    }
-
-    #[test]
-    fn test_generate_restraints_beyond_distance() {
-        let mut mol_a = structure::Molecule::new();
-        let mut atom1 = create_test_atom(0.0, 0.0, 0.0);
-        atom1.resseq = 1;
-        mol_a.0.push(atom1);
-
-        let mut mol_b = structure::Molecule::new();
-        let mut atom2 = create_test_atom(10.0, 0.0, 0.0); // Distance = 10.0, beyond 5.0
-        atom2.resseq = 10;
-        mol_b.0.push(atom2);
-
-        let (rest_a, rest_b) = generate_restraints(&mol_a, &mol_b);
-
-        assert_eq!(rest_a.len(), 0);
-        assert_eq!(rest_b.len(), 0);
-    }
-
-    #[test]
-    fn test_generate_restraints_deduplication() {
-        let mut mol_a = structure::Molecule::new();
-        let mut atom1 = create_test_atom(0.0, 0.0, 0.0);
-        atom1.resseq = 1;
-        let mut atom2 = create_test_atom(0.1, 0.0, 0.0);
-        atom2.resseq = 1; // Same residue
-        mol_a.0.push(atom1);
-        mol_a.0.push(atom2);
-
-        let mut mol_b = structure::Molecule::new();
-        let mut atom3 = create_test_atom(1.0, 0.0, 0.0);
-        atom3.resseq = 10;
-        mol_b.0.push(atom3);
-
-        let (rest_a, rest_b) = generate_restraints(&mol_a, &mol_b);
-
-        // Should have only one entry even though two atoms from resseq 1 are close
-        assert_eq!(rest_a.len(), 1);
-        assert_eq!(rest_b.len(), 1);
     }
 }

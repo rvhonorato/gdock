@@ -11,6 +11,10 @@
 //! --receptor 1abc.cif:A --ligand 2xyz.cif:H
 //! ```
 //!
+//! The two partners may use the same chain id when they come from two files.
+//! gdock keeps the ids of the input, so the decoy holds the chains that the
+//! two inputs name: give the ids that the result needs.
+//!
 //! The reference uses the form `FILE:RECEPTOR_CHAINS:LIGAND_CHAINS`. The
 //! metrics compare both partners of the reference against the decoy, so the
 //! reader needs the chains of both.

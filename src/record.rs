@@ -348,7 +348,12 @@ mod tests {
             population_size: 10,
             ..DockParams::default()
         };
-        let run = dock(receptor, ligand, &[(933, 6)], &params);
+        let run = dock(
+            receptor,
+            ligand,
+            &crate::restraints::parse_pairs("A.933:B.6").unwrap(),
+            &params,
+        );
         run.to_cif(input("A"), input("B"), None)
     }
 
@@ -396,7 +401,12 @@ mod tests {
             population_size: 10,
             ..DockParams::default()
         };
-        let run = dock(receptor, ligand, &[(933, 6)], &params);
+        let run = dock(
+            receptor,
+            ligand,
+            &crate::restraints::parse_pairs("A.933:B.6").unwrap(),
+            &params,
+        );
         let entries = run.entries().to_vec();
         let text = run.to_cif(input("A"), input("B"), None);
         let record = read(&text, "run.cif").unwrap();

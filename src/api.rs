@@ -15,7 +15,7 @@ use crate::input::{Input, Reference};
 use crate::output::{self, Individual, RunInfo};
 use crate::population::Population;
 use crate::record::RunSummary;
-use crate::restraints::create_ambiguous_restraints_from_pairs;
+use crate::restraints::{create_ambiguous_restraints_from_pairs, Pair};
 use crate::runner::run_ga;
 use crate::structure::Molecule;
 use crate::utils::position_ligand;
@@ -122,13 +122,9 @@ impl DockRun {
 
 /// Run the genetic algorithm. The CLI `run` command and the bindings use this.
 ///
-/// `pairs` are `(receptor_resseq, ligand_resseq)` restraint pairs.
-pub fn dock(
-    receptor: Molecule,
-    ligand: Molecule,
-    pairs: &[(i32, i32)],
-    params: &DockParams,
-) -> DockRun {
+/// `pairs` are the restraint pairs, each a receptor residue and a ligand
+/// residue.
+pub fn dock(receptor: Molecule, ligand: Molecule, pairs: &[Pair], params: &DockParams) -> DockRun {
     dock_with(receptor, ligand, pairs, params, None, false, |_, _, _| {})
 }
 
@@ -141,7 +137,7 @@ pub fn dock(
 pub fn dock_with<F>(
     receptor: Molecule,
     ligand: Molecule,
-    pairs: &[(i32, i32)],
+    pairs: &[Pair],
     params: &DockParams,
     reference: Option<Evaluator>,
     debug: bool,
@@ -150,7 +146,7 @@ pub fn dock_with<F>(
 where
     F: FnMut(u64, &Population, Option<&[Metrics]>),
 {
-    let restraints = create_ambiguous_restraints_from_pairs(&receptor, &ligand, pairs);
+    let restraints = create_ambiguous_restraints_from_pairs(pairs);
     let original = ligand.clone();
     let ligand = position_ligand(&receptor, ligand);
 
@@ -286,7 +282,12 @@ mod tests {
     #[test]
     fn to_cif_gives_the_same_output_as_the_cli() {
         let (receptor, ligand) = inputs();
-        let run = dock(receptor, ligand, &[(933, 6)], &quick_params());
+        let run = dock(
+            receptor,
+            ligand,
+            &crate::restraints::parse_pairs("A.933:B.6").unwrap(),
+            &quick_params(),
+        );
         let text = run.to_cif(input("A"), input("B"), None);
         let blocks = crate::cif::parse(&text).unwrap();
         let block = &blocks[0];

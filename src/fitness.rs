@@ -436,6 +436,11 @@ mod tests {
         );
     }
 
+    /// Restraint pairs of chain A, the chain of `create_test_atom_resseq`.
+    fn pairs(text: &str) -> Vec<restraints::Pair> {
+        restraints::parse_pairs(text).unwrap()
+    }
+
     fn create_test_atom_resseq(resseq: i16, x: f64, y: f64, z: f64) -> structure::Atom {
         structure::Atom {
             serial: 1,
@@ -476,7 +481,7 @@ mod tests {
         let mut ligand = structure::Molecule::new();
         ligand.0.push(create_test_atom_resseq(10, 1.5, 0.0, 0.0));
         let restraints_list =
-            restraints::create_ambiguous_restraints_from_pairs(&receptor, &ligand, &[(1, 10)]);
+            restraints::create_ambiguous_restraints_from_pairs(&pairs("A.1:A.10"));
         let energy = air_energy_ambiguous(&restraints_list, &receptor, &ligand);
         assert_eq!(
             energy, 0.0,
@@ -492,7 +497,7 @@ mod tests {
         let mut ligand = structure::Molecule::new();
         ligand.0.push(create_test_atom_resseq(10, 10.0, 0.0, 0.0));
         let restraints_list =
-            restraints::create_ambiguous_restraints_from_pairs(&receptor, &ligand, &[(1, 10)]);
+            restraints::create_ambiguous_restraints_from_pairs(&pairs("A.1:A.10"));
         let energy = air_energy_ambiguous(&restraints_list, &receptor, &ligand);
         assert!(
             energy > 0.0,
@@ -509,11 +514,8 @@ mod tests {
         let mut ligand = structure::Molecule::new();
         ligand.0.push(create_test_atom_resseq(20, 1.5, 0.0, 0.0));
         ligand.0.push(create_test_atom_resseq(21, 1.8, 0.0, 0.0));
-        let restraints_list = restraints::create_ambiguous_restraints_from_pairs(
-            &receptor,
-            &ligand,
-            &[(10, 20), (10, 21)],
-        );
+        let restraints_list =
+            restraints::create_ambiguous_restraints_from_pairs(&pairs("A.10:A.20,A.10:A.21"));
         let energy = air_energy_ambiguous(&restraints_list, &receptor, &ligand);
         assert_eq!(
             energy, 0.0,
@@ -536,7 +538,7 @@ mod tests {
         let mut ligand = structure::Molecule::new();
         ligand.0.push(create_test_atom_resseq(10, 1.5, 0.0, 0.0));
         let restraints_list =
-            restraints::create_ambiguous_restraints_from_pairs(&receptor, &ligand, &[(1, 10)]);
+            restraints::create_ambiguous_restraints_from_pairs(&pairs("A.1:A.10"));
         let ratio = satisfaction_ratio_ambiguous(&restraints_list, &receptor, &ligand);
         assert_eq!(ratio, 1.0);
     }

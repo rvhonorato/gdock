@@ -20,13 +20,16 @@ use pyo3::types::PyDict;
 use rayon::ThreadPoolBuilder;
 use serde::Serialize;
 
+/// The chains of a partner, in the form that the library takes. The Python
+/// API still takes one chain: its own form is still to be decided.
+fn chain_refs(chain: Option<&str>) -> Vec<&str> {
+    chain.into_iter().collect()
+}
+
 /// Read one chain of mmCIF text. `label` names the input in the error.
 ///
-/// The library reads several chains per partner now. The Python API still
-/// takes one chain: its own form is still to be decided.
 fn read(cif: &str, chain: Option<&str>, label: &str) -> PyResult<Molecule> {
-    let chains: Vec<&str> = chain.into_iter().collect();
-    api::read_molecule(cif, label, &chains).map_err(PyValueError::new_err)
+    api::read_molecule(cif, label, &chain_refs(chain)).map_err(PyValueError::new_err)
 }
 
 /// Convert a serializable value to a Python object through JSON.
@@ -183,16 +186,22 @@ fn run(
     let receptor = read(receptor_cif, receptor_chain, "receptor")?;
     let ligand = read(ligand_cif, ligand_chain, "ligand")?;
 
-    let pairs: Vec<(i32, i32)> = match restraints {
+    let pairs: Vec<gdock::restraints::Pair> = match restraints {
         None => vec![],
         Some(r) => {
             if let Ok(path) = r.extract::<String>() {
                 let content = std::fs::read_to_string(&path).map_err(|e| {
                     PyValueError::new_err(format!("cannot read TBL file '{path}': {e}"))
                 })?;
-                parse_tbl(&content).map_err(PyValueError::new_err)?
+                parse_tbl(
+                    &content,
+                    &chain_refs(receptor_chain),
+                    &chain_refs(ligand_chain),
+                )
+                .map_err(PyValueError::new_err)?
+                .pairs
             } else {
-                r.extract::<Vec<(i32, i32)>>()?
+                gdock::restraints::pairs_from_names(r.extract()?).map_err(PyValueError::new_err)?
             }
         }
     };
@@ -351,7 +360,8 @@ fn select(
 ///           "unambig" gives the closest ligand residue for each receptor residue
 ///
 /// Returns:
-///     list of (receptor_resseq, ligand_resseq) pairs, valid input for `dock`
+///     list of (receptor_residue, ligand_residue) pairs, each residue in the
+///     `A.3` form, valid input for `dock`
 #[pyfunction]
 #[pyo3(signature = (receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0, mode="ambig"))]
 fn generate_restraints(
@@ -361,7 +371,7 @@ fn generate_restraints(
     ligand_chain: Option<&str>,
     cutoff: f64,
     mode: &str,
-) -> PyResult<Vec<(i32, i32)>> {
+) -> PyResult<Vec<(String, String)>> {
     let receptor = read(receptor_cif, receptor_chain, "receptor")?;
     let ligand = read(ligand_cif, ligand_chain, "ligand")?;
     let pairs = match mode {
@@ -373,19 +383,25 @@ fn generate_restraints(
             )))
         }
     };
-    Ok(pairs
-        .into_iter()
-        .map(|(r, l)| (r as i32, l as i32))
-        .collect())
+    Ok(gdock::restraints::pairs_to_names(&pairs))
 }
 
 /// Parse the text of a HADDOCK AIR .tbl file into restraint pairs.
 ///
+/// The segid of each residue is its chain, so the caller gives the chains of
+/// each partner.
+///
 /// Returns:
-///     list of (receptor_resseq, ligand_resseq) pairs
+///     list of (receptor_residue, ligand_residue) pairs, each residue in the
+///     `A.3` form
 #[pyfunction]
-fn tbl_to_pairs(tbl: &str) -> PyResult<Vec<(i32, i32)>> {
-    parse_tbl(tbl).map_err(PyValueError::new_err)
+fn tbl_to_pairs(
+    tbl: &str,
+    receptor_chains: Vec<String>,
+    ligand_chains: Vec<String>,
+) -> PyResult<Vec<(String, String)>> {
+    let found = parse_tbl(tbl, &receptor_chains, &ligand_chains).map_err(PyValueError::new_err)?;
+    Ok(gdock::restraints::pairs_to_names(&found.pairs))
 }
 
 /// Compute the inter-chain contacts of a receptor-ligand complex.

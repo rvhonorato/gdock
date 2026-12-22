@@ -1,6 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use crate::structure::{self, Atom, Molecule};
+use crate::structure::{self, Atom, Molecule, ResidueId};
+
+/// One restraint pair: a receptor residue and a ligand residue.
+pub type Pair = (ResidueId, ResidueId);
 
 /// A HADDOCK-style ambiguous restraint: one anchor residue against an OR group.
 ///
@@ -10,9 +13,18 @@ use crate::structure::{self, Atom, Molecule};
 /// `create_ambiguous_restraints_from_pairs` to replicate HADDOCK's bidirectional scoring.
 #[derive(Debug, Clone)]
 pub struct AmbiguousRestraint {
-    pub anchor_resseq: i32,
-    pub or_group_resseqs: Vec<i32>,
+    pub anchor: ResidueId,
+    pub or_group: Vec<ResidueId>,
     anchor_on_receptor: bool,
+}
+
+/// Tell if an atom belongs to a residue, without building a key for it.
+///
+/// This runs for every atom of a partner, for every restraint, for every
+/// decoy, so it tests the number first: that rejects almost every atom before
+/// the chain is compared.
+fn atom_of_residue(atom: &Atom, residue: &ResidueId) -> bool {
+    atom.resseq == residue.resseq && atom.icode == residue.icode && atom.chainid == residue.chain
 }
 
 impl AmbiguousRestraint {
@@ -32,17 +44,17 @@ impl AmbiguousRestraint {
         let anchor_atoms: Vec<&structure::Atom> = anchor_mol
             .0
             .iter()
-            .filter(|a| a.resseq as i32 == self.anchor_resseq && a.element.trim() != "H")
+            .filter(|a| atom_of_residue(a, &self.anchor) && a.element.trim() != "H")
             .collect();
         if anchor_atoms.is_empty() {
             return None;
         }
         let mut sum = 0.0_f64;
-        for &or_resseq in &self.or_group_resseqs {
+        for or_residue in &self.or_group {
             for b in or_mol
                 .0
                 .iter()
-                .filter(|b| b.resseq as i32 == or_resseq && b.element.trim() != "H")
+                .filter(|b| atom_of_residue(b, or_residue) && b.element.trim() != "H")
             {
                 for a in &anchor_atoms {
                     let d = structure::distance(a, b).max(0.1);
@@ -67,140 +79,117 @@ impl AmbiguousRestraint {
     }
 }
 
-/// Create ambiguous restraints from (receptor_resseq, ligand_resseq) pairs.
+/// Create ambiguous restraints from restraint pairs.
 ///
 /// Produces bidirectional restraints (HADDOCK-style): one receptor-anchored restraint
 /// per unique receptor residue and one ligand-anchored restraint per unique ligand
 /// residue. Both directions are scored independently, matching HADDOCK's behaviour
 /// where active residues on both chains incur a penalty if not at the interface.
-pub fn create_ambiguous_restraints_from_pairs(
-    _mol1: &structure::Molecule,
-    _mol2: &structure::Molecule,
-    pairs: &[(i32, i32)],
-) -> Vec<AmbiguousRestraint> {
-    let mut result = group_into_restraints(pairs, true);
-    let swapped: Vec<(i32, i32)> = pairs.iter().map(|&(r, l)| (l, r)).collect();
-    result.extend(group_into_restraints(&swapped, false));
+pub fn create_ambiguous_restraints_from_pairs(pairs: &[Pair]) -> Vec<AmbiguousRestraint> {
+    let mut result = group_into_restraints(pairs.iter().map(|(r, l)| (r, l)), true);
+    result.extend(group_into_restraints(
+        pairs.iter().map(|(r, l)| (l, r)),
+        false,
+    ));
     result
 }
 
-fn group_into_restraints(
-    pairs: &[(i32, i32)],
+/// Group the partners of each anchor into one restraint. The maps sort the
+/// anchors and their OR groups, so the result does not depend on the input
+/// order.
+fn group_into_restraints<'a>(
+    pairs: impl Iterator<Item = (&'a ResidueId, &'a ResidueId)>,
     anchor_on_receptor: bool,
 ) -> Vec<AmbiguousRestraint> {
-    let mut groups: HashMap<i32, Vec<i32>> = HashMap::new();
-    for &(anchor, partner) in pairs {
-        groups.entry(anchor).or_default().push(partner);
+    let mut groups: BTreeMap<&ResidueId, BTreeSet<&ResidueId>> = BTreeMap::new();
+    for (anchor, partner) in pairs {
+        groups.entry(anchor).or_default().insert(partner);
     }
-    let mut anchors: Vec<i32> = groups.keys().cloned().collect();
-    anchors.sort();
-    anchors
+    groups
         .into_iter()
-        .map(|anchor| {
-            let mut or_group = groups.remove(&anchor).unwrap();
-            or_group.sort();
-            or_group.dedup();
-            AmbiguousRestraint {
-                anchor_resseq: anchor,
-                or_group_resseqs: or_group,
-                anchor_on_receptor,
-            }
+        .map(|(anchor, or_group)| AmbiguousRestraint {
+            anchor: anchor.clone(),
+            or_group: or_group.into_iter().cloned().collect(),
+            anchor_on_receptor,
         })
         .collect()
 }
 
-/// Find interface residue pairs between receptor and ligand within a distance cutoff.
-/// Returns pairs of (receptor_resseq, ligand_resseq) that are in contact.
-pub fn find_interface_pairs(
-    receptor: &Molecule,
-    ligand: &Molecule,
-    cutoff: f64,
-) -> Vec<(i16, i16)> {
-    let mut interface_pairs: Vec<(i16, i16)> = Vec::new();
+/// Group the heavy atoms of a molecule by residue. The map sorts the
+/// residues, so every finder gives its pairs in one order.
+///
+/// "Heavy" is every atom whose name does not start with H, which is the rule
+/// the restraint finders have always used.
+fn heavy_atoms_by_residue(molecule: &Molecule) -> BTreeMap<ResidueId, Vec<&Atom>> {
+    let mut residues: BTreeMap<ResidueId, Vec<&Atom>> = BTreeMap::new();
+    for atom in &molecule.0 {
+        if !atom.name.starts_with('H') {
+            residues.entry(atom.residue_id()).or_default().push(atom);
+        }
+    }
+    residues
+}
 
-    // Get unique residues from receptor and ligand
-    let rec_residues: HashSet<i16> = receptor.0.iter().map(|a| a.resseq).collect();
-    let lig_residues: HashSet<i16> = ligand.0.iter().map(|a| a.resseq).collect();
+/// Tell if two atom groups hold a pair of atoms within the cutoff. It stops at
+/// the first such pair, and it compares squared distances, so it takes no
+/// square root.
+fn any_within(a: &[&Atom], b: &[&Atom], cutoff: f64) -> bool {
+    let limit = cutoff * cutoff;
+    a.iter().any(|atom_a| {
+        b.iter().any(|atom_b| {
+            let dx = atom_a.x - atom_b.x;
+            let dy = atom_a.y - atom_b.y;
+            let dz = atom_a.z - atom_b.z;
+            dx * dx + dy * dy + dz * dz <= limit
+        })
+    })
+}
 
-    for rec_res in &rec_residues {
-        for lig_res in &lig_residues {
-            // Get heavy atoms for this residue pair
-            let rec_atoms: Vec<_> = receptor
-                .0
-                .iter()
-                .filter(|a| a.resseq == *rec_res && !a.name.starts_with('H'))
-                .collect();
-            let lig_atoms: Vec<_> = ligand
-                .0
-                .iter()
-                .filter(|a| a.resseq == *lig_res && !a.name.starts_with('H'))
-                .collect();
+/// The shortest distance between two atom groups.
+fn min_distance(a: &[&Atom], b: &[&Atom]) -> f64 {
+    a.iter()
+        .flat_map(|atom_a| {
+            b.iter()
+                .map(move |atom_b| structure::distance(atom_a, atom_b))
+        })
+        .fold(f64::INFINITY, f64::min)
+}
 
-            // Check if any pair of atoms is within cutoff
-            'outer: for rec_atom in &rec_atoms {
-                for lig_atom in &lig_atoms {
-                    let dx = rec_atom.x - lig_atom.x;
-                    let dy = rec_atom.y - lig_atom.y;
-                    let dz = rec_atom.z - lig_atom.z;
-                    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+/// Find interface residue pairs between receptor and ligand within a distance
+/// cutoff. Each pair is a receptor residue and a ligand residue in contact.
+pub fn find_interface_pairs(receptor: &Molecule, ligand: &Molecule, cutoff: f64) -> Vec<Pair> {
+    let rec_residues = heavy_atoms_by_residue(receptor);
+    let lig_residues = heavy_atoms_by_residue(ligand);
 
-                    if dist <= cutoff {
-                        interface_pairs.push((*rec_res, *lig_res));
-                        break 'outer;
-                    }
-                }
+    let mut pairs: Vec<Pair> = Vec::new();
+    for (rec_id, rec_atoms) in &rec_residues {
+        for (lig_id, lig_atoms) in &lig_residues {
+            if any_within(rec_atoms, lig_atoms, cutoff) {
+                pairs.push((rec_id.clone(), lig_id.clone()));
             }
         }
     }
 
-    // Sort for consistent output
-    interface_pairs.sort();
-    interface_pairs
+    pairs
 }
 
 /// Find HADDOCK-style ambiguous pairs: the cross-product of the interface residues.
 ///
 /// Every receptor residue in contact with the ligand is paired with every
 /// ligand residue in contact with the receptor.
-pub fn find_ambiguous_pairs(
-    receptor: &Molecule,
-    ligand: &Molecule,
-    cutoff: f64,
-) -> Vec<(i16, i16)> {
+pub fn find_ambiguous_pairs(receptor: &Molecule, ligand: &Molecule, cutoff: f64) -> Vec<Pair> {
     let interface_pairs = find_interface_pairs(receptor, ligand, cutoff);
 
-    let mut active_rec: Vec<i16> = interface_pairs.iter().map(|(r, _)| *r).collect();
-    active_rec.sort();
-    active_rec.dedup();
-
-    let mut active_lig: Vec<i16> = interface_pairs.iter().map(|(_, l)| *l).collect();
-    active_lig.sort();
-    active_lig.dedup();
+    let active_rec: BTreeSet<&ResidueId> = interface_pairs.iter().map(|(r, _)| r).collect();
+    let active_lig: BTreeSet<&ResidueId> = interface_pairs.iter().map(|(_, l)| l).collect();
 
     let mut pairs = Vec::with_capacity(active_rec.len() * active_lig.len());
     for r in &active_rec {
         for l in &active_lig {
-            pairs.push((*r, *l));
+            pairs.push(((*r).clone(), (*l).clone()));
         }
     }
     pairs
-}
-
-/// Minimum heavy-atom distance from a pre-collected receptor atom slice to a ligand residue.
-fn min_dist_to_res(rec_atoms: &[&Atom], ligand: &Molecule, lig_res: i16) -> f64 {
-    ligand
-        .0
-        .iter()
-        .filter(|a| a.resseq == lig_res && !a.name.starts_with('H'))
-        .flat_map(|la| {
-            rec_atoms.iter().map(move |ra| {
-                let dx = ra.x - la.x;
-                let dy = ra.y - la.y;
-                let dz = ra.z - la.z;
-                (dx * dx + dy * dy + dz * dz).sqrt()
-            })
-        })
-        .fold(f64::INFINITY, f64::min)
 }
 
 /// Like `find_interface_pairs` but returns only the single closest ligand partner
@@ -209,36 +198,67 @@ fn min_dist_to_res(rec_atoms: &[&Atom], ligand: &Molecule, lig_res: i16) -> f64 
 /// Use this to generate unambiguous 1:1 restraints where the GA must bring a
 /// specific receptor residue close to a specific ligand residue, rather than
 /// satisfying any member of a large OR group.
-pub fn find_unambiguous_pairs(
-    receptor: &Molecule,
-    ligand: &Molecule,
-    cutoff: f64,
-) -> Vec<(i16, i16)> {
-    let all_pairs = find_interface_pairs(receptor, ligand, cutoff);
+pub fn find_unambiguous_pairs(receptor: &Molecule, ligand: &Molecule, cutoff: f64) -> Vec<Pair> {
+    let rec_residues = heavy_atoms_by_residue(receptor);
+    let lig_residues = heavy_atoms_by_residue(ligand);
 
-    let mut by_rec: HashMap<i16, Vec<i16>> = HashMap::new();
-    for (r, l) in &all_pairs {
-        by_rec.entry(*r).or_default().push(*l);
+    let mut pairs: Vec<Pair> = Vec::new();
+    for (rec_id, rec_atoms) in &rec_residues {
+        let closest = lig_residues
+            .iter()
+            .map(|(lig_id, lig_atoms)| (lig_id, min_distance(rec_atoms, lig_atoms)))
+            .filter(|(_, distance)| *distance <= cutoff)
+            .min_by(|(_, a), (_, b)| a.total_cmp(b));
+        if let Some((lig_id, _)) = closest {
+            pairs.push((rec_id.clone(), lig_id.clone()));
+        }
     }
 
-    let mut result: Vec<(i16, i16)> = by_rec
-        .iter()
-        .filter_map(|(rec_res, lig_candidates)| {
-            let rec_atoms: Vec<&Atom> = receptor
-                .0
-                .iter()
-                .filter(|a| a.resseq == *rec_res && !a.name.starts_with('H'))
-                .collect();
-            lig_candidates
-                .iter()
-                .map(|&l| (l, min_dist_to_res(&rec_atoms, ligand, l)))
-                .min_by(|(_, d1), (_, d2)| d1.partial_cmp(d2).unwrap_or(std::cmp::Ordering::Equal))
-                .map(|(closest, _)| (*rec_res, closest))
-        })
-        .collect();
+    pairs
+}
 
-    result.sort();
-    result
+/// Write each pair as two residue names, each in the `A.3` form. The bindings
+/// move a pair this way.
+pub fn pairs_to_names(pairs: &[Pair]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(rec, lig)| (rec.to_string(), lig.to_string()))
+        .collect()
+}
+
+/// Read pairs from two residue names each, as [`pairs_to_names`] writes them.
+pub fn pairs_from_names(names: Vec<(String, String)>) -> Result<Vec<Pair>, String> {
+    names
+        .into_iter()
+        .map(|(rec, lig)| Ok((rec.parse()?, lig.parse()?)))
+        .collect()
+}
+
+/// Write pairs in the `A.3:B.6,A.4:B.7` form that [`parse_pairs`] reads.
+pub fn format_pairs(pairs: &[Pair]) -> String {
+    pairs
+        .iter()
+        .map(|(rec, lig)| format!("{rec}:{lig}"))
+        .collect::<Vec<String>>()
+        .join(",")
+}
+
+/// Read pairs from the `A.3:B.6,A.4:B.7` form. A newline separates pairs the
+/// same way as a comma, so a file of one pair to a line reads too.
+///
+/// The chain is always needed: a bare `3:6` is an error. Two gdock versions
+/// would otherwise write the same text with two meanings.
+pub fn parse_pairs(text: &str) -> Result<Vec<Pair>, String> {
+    text.split([',', '\n'])
+        .map(str::trim)
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (rec, lig) = pair.split_once(':').ok_or_else(|| {
+                format!("bad restraint pair '{pair}', expected a form like A.3:B.6")
+            })?;
+            Ok((rec.parse()?, lig.parse()?))
+        })
+        .collect()
 }
 
 fn is_word_char(c: char) -> bool {
@@ -274,7 +294,10 @@ fn split_assign_blocks(text: &str) -> Vec<&str> {
 }
 
 /// Read one selection group: `resid N and segid X` or `segid X and resid N`.
-fn parse_selection(group: &str) -> Option<(String, i32)> {
+///
+/// The segid is the chain of the residue. A selection with no segid gives
+/// `None`: the chain is never guessed.
+fn parse_selection(group: &str) -> Option<ResidueId> {
     let words: Vec<&str> = group.split_whitespace().collect();
     let is_resid = |w: &str| w.eq_ignore_ascii_case("resid") || w.eq_ignore_ascii_case("resi");
     let is_word = |w: &str| !w.is_empty() && w.chars().all(is_word_char);
@@ -294,15 +317,19 @@ fn parse_selection(group: &str) -> Option<(String, i32)> {
     if !is_word(segid) || resi.is_empty() || !resi.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    Some((segid.to_uppercase(), resi.parse().ok()?))
+    Some(ResidueId::new(
+        &segid.to_uppercase(),
+        resi.parse().ok()?,
+        ' ',
+    ))
 }
 
-/// Extract `(segid, resseq)` tuples from one assign block's text.
+/// Extract the residues of one assign block's text.
 ///
 /// Handles both `(resid N and segid X)` and `(segid X and resid N)` forms,
 /// and accepts the `resi` abbreviation used by some HADDOCK versions.
 /// Only the innermost parentheses are read.
-fn parse_selections(block: &str) -> Vec<(String, i32)> {
+fn parse_selections(block: &str) -> Vec<ResidueId> {
     let mut found = Vec::new();
     let mut open: Option<usize> = None;
     for (i, c) in block.char_indices() {
@@ -319,13 +346,46 @@ fn parse_selections(block: &str) -> Vec<(String, i32)> {
     found
 }
 
-/// Parse the text of a HADDOCK AIR `.tbl` file into active-active `(receptor_resseq, ligand_resseq)` pairs.
+/// Tell if the chain of a residue belongs to a partner. The comparison ignores
+/// case, because a `.tbl` writes the segid as it likes, and it gives back the
+/// chain as the caller spells it: that spelling is the one the atoms have.
+fn in_partner<'a>(residue: &ResidueId, chains: &'a [impl AsRef<str>]) -> Option<&'a str> {
+    chains
+        .iter()
+        .map(AsRef::as_ref)
+        .find(|chain| chain.eq_ignore_ascii_case(&residue.chain))
+}
+
+/// The same residue, with the chain as the partner spells it.
+fn with_chain(residue: &ResidueId, chain: &str) -> ResidueId {
+    ResidueId::new(chain, residue.resseq, residue.icode)
+}
+
+/// What a `.tbl` file gives: the pairs, and how many the reader dropped.
+#[derive(Debug, Clone)]
+pub struct TblPairs {
+    pub pairs: Vec<Pair>,
+    /// Pairs whose two chains are not one of each partner. The caller reports
+    /// them: a library function has no terminal to write to, and wasm has no
+    /// stderr at all.
+    pub dropped: usize,
+}
+
+/// Parse the text of a HADDOCK AIR `.tbl` file into restraint pairs.
 ///
-/// Chain identities are detected automatically: the segid that first appears as an
-/// anchor is treated as the receptor; the other segid is the ligand.  Only residues
-/// that appear as anchors are considered active; passive OR-group members (never
-/// anchors) are silently dropped.
-pub fn parse_tbl(content: &str) -> Result<Vec<(i32, i32)>, String> {
+/// The caller gives the chains of each partner, because the file alone cannot
+/// say which segid belongs to which partner: a receptor of two chains writes
+/// three segids. The segid of each selection is the chain of its residue.
+///
+/// Only residues that appear as anchors are active; passive OR-group members
+/// (never anchors) are dropped. A pair whose two chains are not one of each
+/// partner is dropped too. The result holds the count of those, so the caller
+/// can report it: a wrong chain list must not look like an empty interface.
+pub fn parse_tbl(
+    content: &str,
+    receptor_chains: &[impl AsRef<str>],
+    ligand_chains: &[impl AsRef<str>],
+) -> Result<TblPairs, String> {
     let stripped: String = content
         .lines()
         .map(|line| {
@@ -339,209 +399,290 @@ pub fn parse_tbl(content: &str) -> Result<Vec<(i32, i32)>, String> {
         .join("\n");
 
     let blocks = split_assign_blocks(&stripped);
+    let parsed: Vec<Vec<ResidueId>> = blocks.iter().map(|b| parse_selections(b)).collect();
 
-    let parsed: Vec<Vec<(String, i32)>> = blocks.iter().map(|b| parse_selections(b)).collect();
-
-    // Auto-detect chains: first segid seen as an anchor = receptor; the other = ligand.
-    let mut rec = String::new();
-    let mut lig = String::new();
-    'outer: for sels in &parsed {
-        if let Some((anchor_seg, _)) = sels.first() {
-            if rec.is_empty() {
-                rec = anchor_seg.clone();
-            }
-            for (seg, _) in &sels[1..] {
-                if seg != &rec && lig.is_empty() {
-                    lig = seg.clone();
-                    break 'outer;
-                }
-            }
-        }
+    if parsed.iter().all(|sels| sels.len() < 2) {
+        return Err("the file holds no restraint with two residues".to_string());
     }
 
-    if rec.is_empty() || lig.is_empty() {
-        return Err("could not detect two distinct chain segids".to_string());
-    }
+    // First pass: every anchor is active.
+    let active: HashSet<&ResidueId> = parsed.iter().filter_map(|sels| sels.first()).collect();
 
-    // First pass — every anchor is active.
-    let mut active: HashSet<(String, i32)> = HashSet::new();
+    // Second pass: keep a pair when both residues are active, and when one
+    // residue is of each partner.
+    let mut pairs: Vec<Pair> = Vec::new();
+    let mut dropped = 0;
     for sels in &parsed {
-        if let Some(anchor) = sels.first() {
-            active.insert(anchor.clone());
-        }
-    }
-
-    // Second pass — collect pairs where both anchor and partner are active.
-    let mut groups: HashMap<i32, HashSet<i32>> = HashMap::new();
-    for sels in &parsed {
-        if sels.len() < 2 {
+        let Some(anchor) = sels.first() else {
             continue;
-        }
-        let (anchor_seg, anchor_resi) = &sels[0];
-        for (partner_seg, partner_resi) in &sels[1..] {
-            if !active.contains(&(partner_seg.clone(), *partner_resi)) {
+        };
+        for partner in &sels[1..] {
+            if !active.contains(partner) {
                 continue;
             }
-            if anchor_seg == &rec && partner_seg == &lig {
-                groups
-                    .entry(*anchor_resi)
-                    .or_default()
-                    .insert(*partner_resi);
-            } else if anchor_seg == &lig && partner_seg == &rec {
-                groups
-                    .entry(*partner_resi)
-                    .or_default()
-                    .insert(*anchor_resi);
+            let as_written = (
+                in_partner(anchor, receptor_chains),
+                in_partner(partner, ligand_chains),
+            );
+            let turned_around = (
+                in_partner(partner, receptor_chains),
+                in_partner(anchor, ligand_chains),
+            );
+            match (as_written, turned_around) {
+                ((Some(rec), Some(lig)), _) => {
+                    pairs.push((with_chain(anchor, rec), with_chain(partner, lig)))
+                }
+                (_, (Some(rec), Some(lig))) => {
+                    pairs.push((with_chain(partner, rec), with_chain(anchor, lig)))
+                }
+                _ => dropped += 1,
             }
         }
     }
 
-    let mut pairs: Vec<(i32, i32)> = groups
-        .into_iter()
-        .flat_map(|(rec_resi, lig_set)| lig_set.into_iter().map(move |l| (rec_resi, l)))
-        .collect();
     pairs.sort();
+    pairs.dedup();
 
-    if pairs.is_empty() {
-        eprintln!(
-            "Warning: no active-active pairs found for chains '{}'/'{}'",
-            rec, lig
-        );
-    }
-
-    Ok(pairs)
+    Ok(TblPairs { pairs, dropped })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn create_test_atom_heavy(resseq: i16, x: f64, y: f64, z: f64) -> structure::Atom {
-        structure::Atom {
-            serial: 1,
+    fn residue(text: &str) -> ResidueId {
+        text.parse().unwrap()
+    }
+
+    fn pairs(list: &[&str]) -> Vec<Pair> {
+        parse_pairs(&list.join(",")).unwrap()
+    }
+
+    /// A heavy atom of chain `chain`, residue `resseq`.
+    fn atom(chain: &str, resseq: i16, x: f64, y: f64, z: f64) -> Atom {
+        Atom {
             name: "CA".to_string(),
-            altloc: ' ',
             resname: "ALA".to_string(),
-            chainid: "A".to_string(),
+            chainid: chain.to_string(),
             resseq,
-            icode: ' ',
+            element: "C".to_string(),
             x,
             y,
             z,
-            occupancy: 1.0,
-            tempfactor: 0.0,
-            element: "C".to_string(),
-            charge: 0.0,
-            vdw_radius: 1.7,
-            epsilon: 0.0,
-            rmin2: 0.0,
-            eps_1_4: 0.0,
-            rmin2_1_4: 0.0,
+            ..Atom::new()
         }
     }
 
     #[test]
-    fn test_create_ambiguous_single_anchor_single_partner() {
-        // pairs [(1,10)] → rec-anchored: 1→[10]; lig-anchored: 10→[1] → 2 total
-        let mol = structure::Molecule::new();
-        let restraints = create_ambiguous_restraints_from_pairs(&mol, &mol, &[(1, 10)]);
+    fn create_ambiguous_makes_one_restraint_for_each_side() {
+        // One pair gives a receptor-anchored and a ligand-anchored restraint.
+        let restraints = create_ambiguous_restraints_from_pairs(&pairs(&["A.1:B.10"]));
+
         assert_eq!(restraints.len(), 2);
-        assert_eq!(restraints[0].anchor_resseq, 1);
-        assert_eq!(restraints[0].or_group_resseqs, vec![10]);
+        assert_eq!(restraints[0].anchor, residue("A.1"));
+        assert_eq!(restraints[0].or_group, vec![residue("B.10")]);
         assert!(restraints[0].anchor_on_receptor);
-        assert_eq!(restraints[1].anchor_resseq, 10);
-        assert_eq!(restraints[1].or_group_resseqs, vec![1]);
+        assert_eq!(restraints[1].anchor, residue("B.10"));
+        assert_eq!(restraints[1].or_group, vec![residue("A.1")]);
         assert!(!restraints[1].anchor_on_receptor);
     }
 
     #[test]
-    fn test_create_ambiguous_groups_multiple_partners_under_same_anchor() {
-        // pairs [(10,20),(10,21)] → rec-anchored: 10→[20,21]; lig-anchored: 20→[10], 21→[10] → 3 total
-        let mol = structure::Molecule::new();
-        let restraints = create_ambiguous_restraints_from_pairs(&mol, &mol, &[(10, 20), (10, 21)]);
+    fn create_ambiguous_groups_the_partners_of_one_anchor() {
+        let restraints =
+            create_ambiguous_restraints_from_pairs(&pairs(&["A.10:B.20", "A.10:B.21"]));
+
         assert_eq!(restraints.len(), 3);
-        assert_eq!(restraints[0].anchor_resseq, 10);
-        assert_eq!(restraints[0].or_group_resseqs, vec![20, 21]);
-        assert!(restraints[0].anchor_on_receptor);
+        assert_eq!(restraints[0].anchor, residue("A.10"));
+        assert_eq!(
+            restraints[0].or_group,
+            vec![residue("B.20"), residue("B.21")]
+        );
     }
 
     #[test]
-    fn test_create_ambiguous_multiple_anchors() {
-        // pairs [(10,20),(11,20)] → rec-anchored: 10→[20], 11→[20]; lig-anchored: 20→[10,11] → 3 total
-        let mol = structure::Molecule::new();
-        let restraints = create_ambiguous_restraints_from_pairs(&mol, &mol, &[(10, 20), (11, 20)]);
-        assert_eq!(restraints.len(), 3);
-        assert_eq!(restraints[0].anchor_resseq, 10);
-        assert_eq!(restraints[1].anchor_resseq, 11);
-        assert!(restraints[0].anchor_on_receptor);
-        assert!(restraints[1].anchor_on_receptor);
-        assert!(!restraints[2].anchor_on_receptor);
-        assert_eq!(restraints[2].anchor_resseq, 20);
+    fn create_ambiguous_keeps_the_chains_apart() {
+        // Residue 10 of chain H and residue 10 of chain L are two anchors.
+        let restraints =
+            create_ambiguous_restraints_from_pairs(&pairs(&["H.10:A.20", "L.10:A.20"]));
+
+        let anchors: Vec<String> = restraints.iter().map(|r| r.anchor.to_string()).collect();
+        assert_eq!(anchors, ["H.10", "L.10", "A.20"]);
+        assert_eq!(
+            restraints[2].or_group,
+            vec![residue("H.10"), residue("L.10")]
+        );
     }
 
     #[test]
-    fn test_ambiguous_is_satisfied_close() {
-        // anchor residue 1 at origin, OR-group residue 10 at 1.5Å → deff=1.5 ≤ 4.0 → satisfied
-        let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom_heavy(1, 0.0, 0.0, 0.0));
-        let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom_heavy(10, 1.5, 0.0, 0.0));
-        let r = AmbiguousRestraint {
-            anchor_resseq: 1,
-            or_group_resseqs: vec![10],
-            anchor_on_receptor: true,
-        };
-        assert!(r.is_satisfied(&receptor, &ligand));
+    fn ambiguous_is_satisfied_when_the_residues_are_close() {
+        // Anchor at the origin, OR-group residue at 1.5 A: deff 1.5 <= 4.0.
+        let receptor = Molecule(vec![atom("A", 1, 0.0, 0.0, 0.0)]);
+        let ligand = Molecule(vec![atom("B", 10, 1.5, 0.0, 0.0)]);
+        let restraints = create_ambiguous_restraints_from_pairs(&pairs(&["A.1:B.10"]));
+
+        assert!(restraints[0].is_satisfied(&receptor, &ligand));
     }
 
     #[test]
-    fn test_ambiguous_is_not_satisfied_far() {
-        let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom_heavy(1, 0.0, 0.0, 0.0));
-        let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom_heavy(10, 50.0, 0.0, 0.0));
-        let r = AmbiguousRestraint {
-            anchor_resseq: 1,
-            or_group_resseqs: vec![10],
-            anchor_on_receptor: true,
-        };
-        assert!(!r.is_satisfied(&receptor, &ligand));
+    fn ambiguous_is_not_satisfied_when_the_residues_are_far() {
+        let receptor = Molecule(vec![atom("A", 1, 0.0, 0.0, 0.0)]);
+        let ligand = Molecule(vec![atom("B", 10, 50.0, 0.0, 0.0)]);
+        let restraints = create_ambiguous_restraints_from_pairs(&pairs(&["A.1:B.10"]));
+
+        assert!(!restraints[0].is_satisfied(&receptor, &ligand));
     }
 
     #[test]
-    fn test_parse_tbl_active_active_pairs() {
+    fn ambiguous_does_not_take_a_residue_of_another_chain() {
+        // The restraint names L.10, so the close atom of H.10 must not count.
+        let receptor = Molecule(vec![
+            atom("H", 10, 0.0, 0.0, 0.0),
+            atom("L", 10, 50.0, 0.0, 0.0),
+        ]);
+        let ligand = Molecule(vec![atom("A", 20, 1.5, 0.0, 0.0)]);
+        let restraints = create_ambiguous_restraints_from_pairs(&pairs(&["L.10:A.20"]));
+
+        assert!(!restraints[0].is_satisfied(&receptor, &ligand));
+    }
+
+    #[test]
+    fn find_interface_pairs_tells_two_chains_of_one_partner_apart() {
+        // Both receptor chains number from 10. Only chain H is at the interface.
+        let receptor = Molecule(vec![
+            atom("H", 10, 0.0, 0.0, 0.0),
+            atom("L", 10, 40.0, 0.0, 0.0),
+        ]);
+        let ligand = Molecule(vec![atom("A", 20, 3.0, 0.0, 0.0)]);
+
+        let found = find_interface_pairs(&receptor, &ligand, 5.0);
+
+        assert_eq!(format_pairs(&found), "H.10:A.20");
+    }
+
+    #[test]
+    fn find_unambiguous_pairs_takes_the_closest_partner() {
+        let receptor = Molecule(vec![atom("A", 1, 0.0, 0.0, 0.0)]);
+        let ligand = Molecule(vec![
+            atom("B", 10, 4.0, 0.0, 0.0),
+            atom("B", 11, 2.0, 0.0, 0.0),
+        ]);
+
+        let found = find_unambiguous_pairs(&receptor, &ligand, 5.0);
+
+        assert_eq!(format_pairs(&found), "A.1:B.11");
+    }
+
+    #[test]
+    fn find_ambiguous_pairs_gives_the_cross_product_of_the_interface() {
+        let receptor = Molecule(vec![
+            atom("A", 1, 0.0, 0.0, 0.0),
+            atom("A", 2, 1.0, 0.0, 0.0),
+        ]);
+        let ligand = Molecule(vec![
+            atom("B", 10, 3.0, 0.0, 0.0),
+            atom("B", 11, 4.0, 0.0, 0.0),
+        ]);
+
+        let found = find_ambiguous_pairs(&receptor, &ligand, 5.0);
+
+        assert_eq!(format_pairs(&found), "A.1:B.10,A.1:B.11,A.2:B.10,A.2:B.11");
+    }
+
+    #[test]
+    fn format_and_parse_pairs_round_trip() {
+        let text = "A.10:B.45,A.100A:B.46";
+        assert_eq!(format_pairs(&parse_pairs(text).unwrap()), text);
+    }
+
+    #[test]
+    fn parse_pairs_reads_one_pair_to_a_line_and_trims_spaces() {
+        let found = parse_pairs(" A.10:B.45 \n A.15:B.50 \n").unwrap();
+
+        assert_eq!(format_pairs(&found), "A.10:B.45,A.15:B.50");
+    }
+
+    #[test]
+    fn parse_pairs_refuses_a_pair_without_a_chain() {
+        let error = parse_pairs("933:6").unwrap_err();
+
+        assert!(error.contains("A.3"), "{error}");
+    }
+
+    #[test]
+    fn parse_pairs_refuses_a_pair_without_a_colon() {
+        let error = parse_pairs("A.10-B.45").unwrap_err();
+
+        assert!(error.contains("bad restraint pair"), "{error}");
+    }
+
+    #[test]
+    fn parse_tbl_takes_the_segid_as_the_chain() {
+        // A receptor of two chains: the segid says which chain each residue is.
         let tbl = "\
 ! comment line
-assign (resid 10 and segid A) (resid 20 and segid B) 2.0 2.0 0.0
-assign (resid 20 and segid B) (resid 10 and segid A) 2.0 2.0 0.0
-assign (resid 11 and segid A) (resid 20 and segid B) or (resid 99 and segid B) 2.0 2.0 0.0
+assign (resid 10 and segid H) (resid 20 and segid A) 2.0 2.0 0.0
+assign (resid 20 and segid A) (resid 10 and segid H) 2.0 2.0 0.0
+assign (resid 11 and segid L) (resid 20 and segid A) or (resid 99 and segid A) 2.0 2.0 0.0
 ";
         // 99 is never an anchor, so it is passive and dropped.
-        assert_eq!(parse_tbl(tbl).unwrap(), vec![(10, 20), (11, 20)]);
+        let found = parse_tbl(tbl, &["H", "L"], &["A"]).unwrap().pairs;
+
+        assert_eq!(format_pairs(&found), "H.10:A.20,L.11:A.20");
     }
 
     #[test]
-    fn test_parse_tbl_needs_two_chains() {
-        assert!(parse_tbl("assign (resid 1 and segid A) 2.0 2.0 0.0").is_err());
+    fn parse_tbl_drops_a_pair_of_a_chain_that_is_in_neither_partner() {
+        let tbl = "\
+assign (resid 10 and segid A) (resid 20 and segid B) 2.0 2.0 0.0
+assign (resid 20 and segid B) (resid 10 and segid A) 2.0 2.0 0.0
+assign (resid 30 and segid Z) (resid 20 and segid B) 2.0 2.0 0.0
+assign (resid 20 and segid B) (resid 30 and segid Z) 2.0 2.0 0.0
+";
+        let found = parse_tbl(tbl, &["A"], &["B"]).unwrap().pairs;
+
+        assert_eq!(format_pairs(&found), "A.10:B.20");
     }
 
     #[test]
-    fn test_parse_tbl_accepts_haddock_forms() {
-        // Upper case keywords, `resi`, swapped order, nested parentheses and a trailing comment.
+    fn parse_tbl_ignores_the_case_of_the_segid() {
+        let tbl = "\
+assign (resid 10 and segid a) (resid 20 and segid b) 2.0 2.0 0.0
+assign (resid 20 and segid b) (resid 10 and segid a) 2.0 2.0 0.0
+";
+        let found = parse_tbl(tbl, &["A"], &["B"]).unwrap().pairs;
+
+        assert_eq!(format_pairs(&found), "A.10:B.20");
+    }
+
+    #[test]
+    fn parse_tbl_needs_a_restraint_of_two_residues() {
+        let error =
+            parse_tbl("assign (resid 1 and segid A) 2.0 2.0 0.0", &["A"], &["B"]).unwrap_err();
+
+        assert!(error.contains("two residues"), "{error}");
+    }
+
+    #[test]
+    fn parse_tbl_accepts_the_haddock_forms() {
+        // Upper case keywords, `resi`, swapped order, nested parentheses and a
+        // trailing comment.
         let tbl = "\
 ASSIGN ((segid A and RESI 5)) ((SEGID B AND resid 7)
    or (resid 8 and segid B)) 2.0 2.0 0.0 ! comment (resid 99 and segid A)
 Assign ((resid 7 and segid B)) ((segid A and resid 5)) 2.0 2.0 0.0
 assign ((resid 8 and segid B)) ((resid 5 and segid A)) 2.0 2.0 0.0
 ";
-        assert_eq!(parse_tbl(tbl).unwrap(), vec![(5, 7), (5, 8)]);
+        let found = parse_tbl(tbl, &["A"], &["B"]).unwrap().pairs;
+
+        assert_eq!(format_pairs(&found), "A.5:B.7,A.5:B.8");
     }
 
     #[test]
-    fn test_parse_tbl_ignores_words_that_only_contain_assign() {
+    fn parse_tbl_ignores_words_that_only_contain_assign() {
         // "reassign" and "assigned" are not the keyword, so there is no block.
-        assert!(
-            parse_tbl("reassign (resid 1 and segid A) assigned (resid 1 and segid B)").is_err()
-        );
+        let tbl = "reassign (resid 1 and segid A) assigned (resid 1 and segid B)";
+
+        assert!(parse_tbl(tbl, &["A"], &["B"]).is_err());
     }
 }

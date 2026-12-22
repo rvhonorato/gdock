@@ -52,6 +52,17 @@ pub(crate) fn inputs_of<'a>(
     inputs
 }
 
+/// The chains that an input reads. An input that names no chain reads the
+/// single chain of its file, so the file says which one that is.
+pub(crate) fn chains_of(input: &Input) -> Vec<String> {
+    if !input.chains.is_empty() {
+        return input.chains.clone();
+    }
+    read_mmcif(&input.path)
+        .and_then(|text| cif::list_chains(&text, &input.path))
+        .unwrap_or_default()
+}
+
 /// The chains of a file that no partner reads.
 fn unused_chains(in_file: &[String], taken: &[&str]) -> Vec<String> {
     in_file

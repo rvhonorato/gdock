@@ -1096,7 +1096,7 @@ mod tests {
         let run = crate::api::dock_with(
             receptor,
             ligand,
-            &[(933, 6)],
+            &crate::restraints::parse_pairs("A.933:B.6").unwrap(),
             &params,
             reference,
             false,

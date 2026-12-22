@@ -158,8 +158,8 @@ struct DockingOutput {
 /// selects no model: pass `output` to [`select`] to pick the models.
 ///
 /// Give a chain if the text has more than one. `restraint_pairs_json` is a
-/// JSON array of `[receptor_resseq, ligand_resseq]`. The `w_*` weights of the
-/// energy terms default to the CLI defaults.
+/// JSON array of `["A.3", "B.6"]` pairs. The `w_*` weights of the energy terms
+/// default to the CLI defaults.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn run_docking(
@@ -180,11 +180,12 @@ pub fn run_docking(
     let receptor = read(receptor_cif, receptor_chain.as_deref(), "receptor")?;
     let ligand = read(ligand_cif, ligand_chain.as_deref(), "ligand")?;
 
-    let pairs: Vec<(i32, i32)> = if restraint_pairs_json.trim().is_empty() {
+    let pairs = if restraint_pairs_json.trim().is_empty() {
         Vec::new()
     } else {
-        serde_json::from_str(restraint_pairs_json)
-            .map_err(|e| JsValue::from_str(&format!("Invalid restraints JSON: {}", e)))?
+        let names: Vec<(String, String)> = serde_json::from_str(restraint_pairs_json)
+            .map_err(|e| JsValue::from_str(&format!("Invalid restraints JSON: {}", e)))?;
+        gdock::restraints::pairs_from_names(names).map_err(|e| JsValue::from_str(&e))?
     };
 
     let defaults = DockParams::default();
@@ -309,7 +310,7 @@ pub fn select(
 /// Give a chain if the text has more than one. `mode` is "ambig" (all
 /// interface residue pairs, the default) or "unambig" (the closest ligand
 /// residue for each receptor residue). `cutoff` defaults to 5.0 Å. Returns an
-/// array of `[receptor_resseq, ligand_resseq]`.
+/// array of `["A.3", "B.6"]` pairs.
 #[wasm_bindgen]
 pub fn generate_restraints(
     receptor_cif: &str,
@@ -332,16 +333,30 @@ pub fn generate_restraints(
             )))
         }
     };
-    to_js(&pairs)
+    to_js(&gdock::restraints::pairs_to_names(&pairs))
 }
 
 /// Parse the text of a HADDOCK AIR `.tbl` file.
 ///
-/// Returns an array of `[receptor_resseq, ligand_resseq]`.
+/// The segid of each residue is its chain, so the caller gives the chains of
+/// each partner, separated by commas. Returns an array of `["A.3", "B.6"]`
+/// pairs.
 #[wasm_bindgen]
-pub fn tbl_to_pairs(tbl: &str) -> Result<JsValue, JsValue> {
-    let pairs = parse_tbl(tbl).map_err(|e| JsValue::from_str(&e))?;
-    to_js(&pairs)
+pub fn tbl_to_pairs(
+    tbl: &str,
+    receptor_chains: &str,
+    ligand_chains: &str,
+) -> Result<JsValue, JsValue> {
+    fn split(chains: &str) -> Vec<&str> {
+        chains
+            .split(',')
+            .map(str::trim)
+            .filter(|chain| !chain.is_empty())
+            .collect()
+    }
+    let found = parse_tbl(tbl, &split(receptor_chains), &split(ligand_chains))
+        .map_err(|e| JsValue::from_str(&e))?;
+    to_js(&gdock::restraints::pairs_to_names(&found.pairs))
 }
 
 #[cfg(test)]
@@ -623,9 +638,9 @@ mod tests {
         let tbl = "assign (resid 1 and segid A) (resid 2 and segid B) 2.0 2.0 0.0\n\
                assign (resid 2 and segid B) (resid 1 and segid A) 2.0 2.0 0.0\n";
         assert_eq!(
-            json(tbl_to_pairs(tbl).unwrap()),
-            serde_json::json!([[1, 2]])
+            json(tbl_to_pairs(tbl, "A", "B").unwrap()),
+            serde_json::json!([["A.1", "B.2"]])
         );
-        assert!(tbl_to_pairs("assign (resid 1 and segid A) 2.0 2.0 0.0").is_err());
+        assert!(tbl_to_pairs("assign (resid 1 and segid A) 2.0 2.0 0.0", "A", "B").is_err());
     }
 }

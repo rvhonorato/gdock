@@ -9,7 +9,7 @@ use crate::restraints;
 pub fn score(
     receptor_input: Input,
     ligand_input: Input,
-    restraint_pairs: Option<Vec<(i32, i32)>>,
+    restraint_pairs: Option<Vec<restraints::Pair>>,
     reference: Option<Reference>,
     weights: EnergyWeights,
 ) {
@@ -37,8 +37,7 @@ pub fn score(
     let air = match &restraint_pairs {
         Some(pairs) => {
             // The same restraints and the same term as the GA, so a score agrees with a run.
-            let restraints =
-                restraints::create_ambiguous_restraints_from_pairs(&receptor, &ligand, pairs);
+            let restraints = restraints::create_ambiguous_restraints_from_pairs(pairs);
             fitness::air_energy_ambiguous(&restraints, &receptor, &ligand)
         }
         None => 0.0,

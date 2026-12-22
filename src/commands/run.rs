@@ -18,7 +18,7 @@ use crate::structure::Molecule;
 pub struct RunConfig {
     pub receptor: Input,
     pub ligand: Input,
-    pub restraint_pairs: Vec<(i32, i32)>,
+    pub restraint_pairs: Vec<restraints::Pair>,
     pub reference: Option<Reference>,
     pub weights: EnergyWeights,
     pub debug_mode: bool,
@@ -50,9 +50,7 @@ pub fn run(config: RunConfig) {
 
     // Only for the header. The API builds its own list for the run.
     let num_restraints =
-        restraints::create_ambiguous_restraints_from_pairs(&receptor, &ligand, &restraint_pairs)
-            .len()
-            / 2;
+        restraints::create_ambiguous_restraints_from_pairs(&restraint_pairs).len() / 2;
 
     reporting::header(
         VERSION,
@@ -116,7 +114,7 @@ fn write_run_file(path: &Path, text: &str, plain: bool) -> Result<(), String> {
 fn evolve(
     receptor: Molecule,
     ligand: Molecule,
-    pairs: &[(i32, i32)],
+    pairs: &[restraints::Pair],
     params: &DockParams,
     eval: Option<evaluator::Evaluator>,
     debug_mode: bool,
