@@ -131,7 +131,13 @@ impl DockRun {
             generations_run: self.generations_run,
             converged_early: self.converged_early,
         };
-        output::to_cif(&run, &self.receptor, decoys, &self.individuals)
+        output::to_cif(
+            &run,
+            &self.receptor,
+            &self.ligand,
+            decoys,
+            &self.individuals,
+        )
     }
 }
 
@@ -322,9 +328,10 @@ mod tests {
             .find(|r| r[name] == Some("population_size"))
             .unwrap();
         assert_eq!(population[value], Some("20"));
+        // The two input models come before the decoys.
         assert_eq!(
             block.category("gdock_model").unwrap().row_count(),
-            decoys.len()
+            crate::output::INPUT_MODELS + decoys.len()
         );
         assert_eq!(
             block.category("gdock_individual").unwrap().row_count(),

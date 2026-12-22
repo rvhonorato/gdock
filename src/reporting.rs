@@ -204,7 +204,9 @@ pub(crate) fn model_table(decoys: &[Decoy], has_score: bool) {
     );
 
     for (index, decoy) in decoys.iter().enumerate() {
-        let mut parts = vec![format!("{:>5}", index + 1).bold().to_string()];
+        // The number in the file, after the two input models.
+        let model = index + 1 + crate::output::INPUT_MODELS;
+        let mut parts = vec![format!("{model:>5}").bold().to_string()];
         if has_score {
             parts.push(format!("{:>8.1}", decoy.entry.fitness));
         }

@@ -12,20 +12,23 @@
 //! - `_ma_model_list`: one row for each model in `atom_site`.
 //! - `_ma_model_group`, `_ma_model_group_link`, `_ma_model_representative`:
 //!   one group for each cluster, with its centre as the representative.
-//! - `atom_site`: one model for each output decoy. Each model is the receptor
-//!   and the docked ligand. `pdbx_PDB_model_num` is the model number.
+//! - `atom_site`: the two input models, then one model for each output
+//!   decoy. Model 1 is the receptor, model 2 is the ligand at its start
+//!   position, and each decoy model is the receptor and the docked ligand.
+//!   `pdbx_PDB_model_num` is the model number.
 //! - `_atom_type`, `_chem_comp`, `_entity`, `_struct_asym`: the parents of
 //!   the `atom_site` items, derived from the atoms (`cif::write_atoms`).
 //! - `_ma_qa_metric`, `_ma_qa_metric_global`: the scores of each model.
-//! - `_gdock_model`: one row for each model. `generation` and `individual`
-//!   link it to its `_gdock_individual` row, which has the genes and the
-//!   scores.
+//! - `_gdock_model`: one row for each model. `kind` tells an input from a
+//!   decoy. For a decoy, `generation` and `individual` link it to its
+//!   `_gdock_individual` row, which has the genes and the scores.
 //! - `_gdock_individual`: each individual of each generation, with its genes
 //!   and scores. It is the last category, because it is the largest.
 //!
-//! The genes rebuild a decoy from the inputs: center the ligand on the
-//! receptor (`utils::position_ligand`), rotate it by `alpha`, `beta`,
-//! `gamma` around its center, then move it by `x`, `y`, `z`.
+//! The genes rebuild a decoy from model 2: rotate it by `alpha`, `beta`,
+//! `gamma` around its center, then move it by `x`, `y`, `z`. Model 2 is
+//! already centered on the receptor (`utils::position_ligand`), so the file
+//! needs no input file to rebuild any individual of the run.
 //!
 //! A query tool can then join the files of many runs.
 
@@ -33,11 +36,16 @@ use std::fmt::Write;
 
 use crate::api::DockParams;
 use crate::cif::{self, Value};
+use crate::clustering::ClusteringConfig;
+use crate::constants::{
+    CONVERGENCE_WINDOW, HALL_OF_FAME_MAX_SIZE, HALL_OF_FAME_TOP_K, NUM_OUTPUT_MODELS,
+};
 use crate::evaluator::Metrics;
 use crate::hall_of_fame::HallOfFameEntry;
 use crate::input::{Input, Reference};
 use crate::population::Population;
 use crate::runner::Decoy;
+use crate::similarity::Thresholds;
 use crate::structure::Molecule;
 
 /// The settings and the result of a run, for `_gdock_run`.
@@ -99,8 +107,15 @@ fn optional(value: Option<impl ToString>) -> Value {
 impl RunInfo {
     /// The settings of the run, with their ModelCIF data type, for
     /// `_ma_software_parameter`.
-    fn parameters(&self) -> [(&'static str, Value, &'static str); 8] {
+    ///
+    /// The first eight come from the command line. No flag sets the last
+    /// eight: they are constants of this build. They are in the file
+    /// because `select` reads the file later, maybe with another version of
+    /// gdock, and it must use the values that the run used.
+    fn parameters(&self) -> [(&'static str, Value, &'static str); 16] {
         let p = &self.params;
+        let niche = Thresholds::default();
+        let clustering = ClusteringConfig::default();
         [
             ("seed", text(p.seed), "integer"),
             ("population_size", text(p.population_size), "integer"),
@@ -110,6 +125,22 @@ impl RunInfo {
             ("w_desolv", text(p.weights.desolv), "float"),
             ("w_air", text(p.weights.air), "float"),
             ("w_clash", text(p.weights.clash), "float"),
+            ("convergence_window", text(CONVERGENCE_WINDOW), "integer"),
+            (
+                "hall_of_fame_max_size",
+                text(HALL_OF_FAME_MAX_SIZE),
+                "integer",
+            ),
+            ("hall_of_fame_top_k", text(HALL_OF_FAME_TOP_K), "integer"),
+            ("uniqueness_rotation", text(niche.rotation), "float"),
+            ("uniqueness_translation", text(niche.translation), "float"),
+            ("fcc_cutoff", text(clustering.fcc_cutoff), "float"),
+            (
+                "contact_distance",
+                text(clustering.contact_distance),
+                "float",
+            ),
+            ("num_output_models", text(NUM_OUTPUT_MODELS), "integer"),
         ]
     }
 
@@ -125,14 +156,45 @@ impl RunInfo {
     }
 }
 
+/// The two models that come before the decoys in `atom_site`: the receptor,
+/// and the ligand at its start position. The genes of any individual rebuild
+/// a decoy from them, so the file needs no input file to do that.
+pub const INPUT_MODELS: usize = 2;
+
+/// The `atom_site` model number of the decoy at `index` of the decoy list.
+fn decoy_model_num(index: usize) -> usize {
+    index + 1 + INPUT_MODELS
+}
+
 /// `score_rank` is the rank in the whole Hall of Fame, which the file does
 /// not hold, so it cannot come from the scores of the models.
-const MODEL_COLUMNS: [&str; 4] = ["model_num", "generation", "individual", "score_rank"];
+const MODEL_COLUMNS: [&str; 5] = [
+    "model_num",
+    "kind",
+    "generation",
+    "individual",
+    "score_rank",
+];
+
+/// The `kind` of the two input models, in their `atom_site` sequence.
+const INPUT_KINDS: [&str; INPUT_MODELS] = ["input receptor", "input ligand"];
+
+/// An input model has no individual and no rank, so those items do not apply.
+fn input_row(model_num: usize, kind: &str) -> Vec<Value> {
+    vec![
+        text(model_num),
+        kind.into(),
+        Value::NotApplicable,
+        Value::NotApplicable,
+        Value::NotApplicable,
+    ]
+}
 
 /// The other data of the model is in its `_gdock_individual` row.
 fn model_row(model_num: usize, d: &Decoy) -> Vec<Value> {
     vec![
         text(model_num),
+        "decoy".into(),
         text(d.entry.generation),
         text(d.entry.individual),
         text(d.score_rank),
@@ -200,10 +262,15 @@ fn write_individuals(out: &mut String, individuals: &[Individual]) {
     out.push_str("#\n");
 }
 
-/// Give the `output.cif` text. Model `n` in `atom_site` is `decoys[n - 1]`.
+/// Give the `output.cif` text. Models 1 and 2 in `atom_site` are the receptor
+/// and the start ligand. Model `n` after them is `decoys[n - 3]`.
+///
+/// `start_ligand` is the ligand with its centre on the centre of the
+/// receptor, which is the molecule that the genes move.
 pub fn to_cif(
     run: &RunInfo,
     receptor: &Molecule,
+    start_ligand: &Molecule,
     decoys: &[Decoy],
     individuals: &[Individual],
 ) -> String {
@@ -213,15 +280,28 @@ pub fn to_cif(
     cif::write_items(&mut out, "gdock_run", &run.items());
     modelcif::write_models(&mut out, decoys);
     modelcif::write_clusters(&mut out, decoys);
-    cif::write_atoms(
-        &mut out,
-        decoys.iter().map(|d| receptor.0.iter().chain(&d.ligand.0)),
-    );
+    // The two inputs, each on its own, then one model for each decoy.
+    let inputs = [
+        Box::new(receptor.0.iter()) as Box<dyn Iterator<Item = _>>,
+        Box::new(start_ligand.0.iter()),
+    ];
+    let models =
+        inputs.into_iter().chain(decoys.iter().map(|d| {
+            Box::new(receptor.0.iter().chain(&d.ligand.0)) as Box<dyn Iterator<Item = _>>
+        }));
+    cif::write_atoms(&mut out, models);
     modelcif::write_scores(&mut out, run, decoys);
-    let rows: Vec<Vec<Value>> = decoys
+    let inputs = INPUT_KINDS
         .iter()
         .enumerate()
-        .map(|(i, d)| model_row(i + 1, d))
+        .map(|(i, kind)| input_row(i + 1, kind));
+    let rows: Vec<Vec<Value>> = inputs
+        .chain(
+            decoys
+                .iter()
+                .enumerate()
+                .map(|(i, d)| model_row(decoy_model_num(i), d)),
+        )
         .collect();
     cif::write_loop(&mut out, "gdock_model", &MODEL_COLUMNS, &rows);
     // A loop with no rows is not valid CIF.
@@ -252,9 +332,12 @@ mod modelcif {
 
     const SOFTWARE_GROUP: usize = 1;
     const PARAMETER_GROUP: usize = 1;
-    /// The `_ma_data.id` of the decoys. The row order of `_ma_data` has no
-    /// meaning, so the decoys come first and their id is fixed.
+    /// The `_ma_data.id` of the datasets that a model points to. The row
+    /// order of `_ma_data` has no meaning, so these three come first and
+    /// their ids are fixed.
     const DECOYS_DATA: usize = 1;
+    const RECEPTOR_DATA: usize = 2;
+    const LIGAND_DATA: usize = 3;
 
     /// Give each row an ordinal from 1 in its first column.
     fn numbered(rows: impl IntoIterator<Item = Vec<Value>>) -> Vec<Vec<Value>> {
@@ -290,6 +373,8 @@ mod modelcif {
         let dataset = |name: String, kind: &str, other: Option<&str>| -> Vec<Value> {
             vec![name.into(), kind.into(), optional(other)]
         };
+        // The first three rows get DECOYS_DATA, RECEPTOR_DATA and
+        // LIGAND_DATA, in this order, because `numbered` counts from 1.
         let mut data = vec![
             dataset("docked decoys".to_string(), "model coordinates", None),
             dataset(run.receptor.to_string(), "input structure", None),
@@ -359,17 +444,35 @@ mod modelcif {
         );
     }
 
-    /// One `_ma_model_list` row for each decoy. Its `ordinal_id` is the
-    /// `pdbx_PDB_model_num` of the decoy in `atom_site`.
+    /// One `_ma_model_list` row for each model. Its `ordinal_id` is the
+    /// `pdbx_PDB_model_num` of the model in `atom_site`: the two inputs
+    /// first, then the decoys.
     pub(super) fn write_models(out: &mut String, decoys: &[Decoy]) {
-        let rows = (1..=decoys.len()).map(|n| {
-            vec![
-                format!("decoy {n}").into(),
-                "Other".into(),
-                "docking decoy".into(),
-                text(DECOYS_DATA),
-            ]
-        });
+        let inputs = [
+            (
+                "input receptor",
+                "the receptor as it was read, which never moves",
+                RECEPTOR_DATA,
+            ),
+            (
+                "input ligand",
+                "the ligand at its start position, which the genes move",
+                LIGAND_DATA,
+            ),
+        ];
+        let rows = inputs
+            .into_iter()
+            .map(|(name, details, data)| {
+                vec![name.into(), "Other".into(), details.into(), text(data)]
+            })
+            .chain((1..=decoys.len()).map(|n| {
+                vec![
+                    format!("decoy {n}").into(),
+                    "Other".into(),
+                    "docking decoy".into(),
+                    text(DECOYS_DATA),
+                ]
+            }));
         cif::write_loop(
             out,
             "ma_model_list",
@@ -388,11 +491,10 @@ mod modelcif {
     /// each cluster, so the group has one member, and its details give the
     /// cluster size.
     pub(super) fn write_clusters(out: &mut String, decoys: &[Decoy]) {
-        // Model `n` is `decoys[n - 1]`.
         let mut centres: Vec<(usize, Cluster)> = decoys
             .iter()
             .enumerate()
-            .filter_map(|(i, d)| d.cluster.map(|c| (i + 1, c)))
+            .filter_map(|(i, d)| d.cluster.map(|c| (super::decoy_model_num(i), c)))
             .collect();
         centres.sort_by_key(|(_, c)| c.rank);
         // A loop with no rows is not valid CIF.
@@ -564,10 +666,11 @@ mod modelcif {
             let reference_values = metrics
                 .into_iter()
                 .flat_map(|m| REFERENCE_SCORES.iter().map(move |r| (r.value)(m)));
+            let model = super::decoy_model_num(n);
             scores
                 .chain(reference_values)
                 .enumerate()
-                .map(move |(i, value)| vec![text(n + 1), text(i + 1), format!("{value:.4}").into()])
+                .map(move |(i, value)| vec![text(model), text(i + 1), format!("{value:.4}").into()])
         });
         cif::write_loop(
             out,
@@ -639,8 +742,22 @@ mod tests {
         assert!(decoys.iter().all(|d| d.metrics.is_none()));
     }
 
+    /// The x coordinates of one model of `atom_site`, for one chain.
+    fn model_x(block: &cif::Block, model_num: usize, chain_id: &str) -> Vec<f64> {
+        let atoms = block.category("atom_site").unwrap();
+        let model = atoms.column("pdbx_PDB_model_num").unwrap();
+        let chain = atoms.column("auth_asym_id").unwrap();
+        let x = atoms.column("Cartn_x").unwrap();
+        let wanted = model_num.to_string();
+        atoms
+            .rows()
+            .filter(|r| r[model] == Some(wanted.as_str()) && r[chain] == Some(chain_id))
+            .map(|r| r[x].unwrap().parse().unwrap())
+            .collect()
+    }
+
     #[test]
-    fn the_genes_in_the_file_rebuild_the_model() {
+    fn the_genes_and_the_input_models_in_the_file_rebuild_a_decoy() {
         let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
         let input = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
         let params = DockParams {
@@ -654,10 +771,11 @@ mod tests {
         let blocks = cif::parse(&text).unwrap();
         let block = &blocks[0];
 
-        // Model 2 links to its individual, which has the genes.
+        // The first decoy links to its individual, which has the genes.
         let models = block.category("gdock_model").unwrap();
-        let model_row = models.rows().nth(1).unwrap();
+        let model_row = models.rows().nth(INPUT_MODELS).unwrap();
         let link = |item: &str| model_row[models.column(item).unwrap()];
+        assert_eq!(link("kind"), Some("decoy"));
         let individuals = block.category("gdock_individual").unwrap();
         let column = |item: &str| individuals.column(item).unwrap();
         let row = individuals
@@ -669,21 +787,27 @@ mod tests {
             .unwrap();
         let genes = ["alpha", "beta", "gamma", "x", "y", "z"]
             .map(|item| row[column(item)].unwrap().parse::<f64>().unwrap());
-        let rebuilt = crate::utils::position_ligand(&receptor, input).docked(&genes);
 
-        // The atoms of model 2 in atom_site, after the receptor atoms.
-        let atoms = block.category("atom_site").unwrap();
-        let model = atoms.column("pdbx_PDB_model_num").unwrap();
-        let chain = atoms.column("auth_asym_id").unwrap();
-        let x = atoms.column("Cartn_x").unwrap();
-        let written: Vec<f64> = atoms
-            .rows()
-            .filter(|r| r[model] == Some("2") && r[chain] == Some("B"))
-            .map(|r| r[x].unwrap().parse().unwrap())
-            .collect();
+        // Model 2 is the start ligand, so the file alone rebuilds the decoy:
+        // this test reads no input file after the run.
+        let start = crate::utils::position_ligand(&receptor, input);
+        let written_start = model_x(block, 2, "B");
+        assert_eq!(written_start.len(), start.0.len());
+        for (a, b) in written_start.iter().zip(&start.0) {
+            assert!((a - b.x).abs() < 1e-3, "{a} != {}", b.x);
+        }
 
+        let rebuilt = start.docked(&genes);
+        let written = model_x(block, decoy_model_num(0), "B");
         assert_eq!(written.len(), rebuilt.0.len());
         for (a, b) in written.iter().zip(&rebuilt.0) {
+            assert!((a - b.x).abs() < 1e-3, "{a} != {}", b.x);
+        }
+
+        // Model 1 is the receptor, as it was read.
+        let written_receptor = model_x(block, 1, "A");
+        assert_eq!(written_receptor.len(), receptor.0.len());
+        for (a, b) in written_receptor.iter().zip(&receptor.0) {
             assert!((a - b.x).abs() < 1e-3, "{a} != {}", b.x);
         }
     }
@@ -707,7 +831,8 @@ mod tests {
             })
             .collect();
 
-        let text = to_cif(&run_info(), &receptor, &decoys, &individuals);
+        let start_ligand = crate::utils::position_ligand(&receptor, ligand.clone());
+        let text = to_cif(&run_info(), &receptor, &start_ligand, &decoys, &individuals);
         let blocks = cif::parse(&text).unwrap();
         let block = &blocks[0];
 
@@ -728,21 +853,32 @@ mod tests {
         assert_eq!(run.column("reference"), None);
         assert_eq!(run.column("seed"), None);
 
+        // The two input models, then one model for each decoy.
         let atoms = block.category("atom_site").unwrap();
-        assert_eq!(atoms.row_count(), 2 * (receptor.0.len() + ligand.0.len()));
+        let complex = receptor.0.len() + ligand.0.len();
+        assert_eq!(atoms.row_count(), complex + 2 * complex);
 
         let rows = block.category("gdock_model").unwrap();
-        assert_eq!(rows.row_count(), 2);
-        let first = rows.rows().next().unwrap();
-        assert_eq!(first[rows.column("model_num").unwrap()], Some("1"));
-        assert_eq!(first[rows.column("score_rank").unwrap()], Some("1"));
+        assert_eq!(rows.row_count(), INPUT_MODELS + 2);
+        let value =
+            |row: &[Option<&str>], item: &str| row[rows.column(item).unwrap()].map(str::to_string);
+        let first = rows.rows().next().unwrap().to_vec();
+        assert_eq!(value(&first, "model_num").as_deref(), Some("1"));
+        assert_eq!(value(&first, "kind").as_deref(), Some("input receptor"));
+        // An input model has no rank.
+        assert_eq!(value(&first, "score_rank"), None);
+        let decoy = rows.rows().nth(INPUT_MODELS).unwrap().to_vec();
+        assert_eq!(value(&decoy, "model_num").as_deref(), Some("3"));
+        assert_eq!(value(&decoy, "score_rank").as_deref(), Some("1"));
         // The scores are only in _gdock_individual.
         assert_eq!(rows.column("score"), None);
 
-        // Model 1 is the complex: both chains are in it.
-        for chain in ["A", "B"] {
-            cif::read_molecule(&text, "output.cif", Some(chain)).unwrap();
-        }
+        // Model 1 is the receptor on its own, and model 3 is a complex.
+        assert_eq!(model_x(block, 1, "A").len(), receptor.0.len());
+        assert!(model_x(block, 1, "B").is_empty());
+        assert_eq!(model_x(block, 2, "B").len(), ligand.0.len());
+        assert_eq!(model_x(block, 3, "A").len(), receptor.0.len());
+        assert_eq!(model_x(block, 3, "B").len(), ligand.0.len());
     }
 
     #[test]
@@ -764,7 +900,8 @@ mod tests {
             }),
             ..run_info()
         };
-        let text = to_cif(&run, &receptor, &decoys, &[]);
+        let start_ligand = crate::utils::position_ligand(&receptor, ligand.clone());
+        let text = to_cif(&run, &receptor, &start_ligand, &decoys, &[]);
         let blocks = cif::parse(&text).unwrap();
         let block = &blocks[0];
 
@@ -791,12 +928,20 @@ mod tests {
         assert!(set(column("ma_protocol_step", "software_group_id"))
             .is_subset(&set(column("ma_software_group", "group_id"))));
 
-        // Each model points to the decoys dataset.
+        // Each model points to its dataset: an input model to the input
+        // structure it holds, a decoy to the decoys dataset.
         let data_ids = column("ma_data", "id");
         let kinds = column("ma_data", "content_type");
-        for id in column("ma_model_list", "data_id") {
-            let row = data_ids.iter().position(|d| *d == id).unwrap();
-            assert_eq!(kinds[row], "model coordinates");
+        let model_data: Vec<String> = column("ma_model_list", "data_id");
+        let content_of = |id: &String| {
+            let row = data_ids.iter().position(|d| d == id).unwrap();
+            kinds[row].clone()
+        };
+        for id in &model_data[..INPUT_MODELS] {
+            assert_eq!(content_of(id), "input structure");
+        }
+        for id in &model_data[INPUT_MODELS..] {
+            assert_eq!(content_of(id), "model coordinates");
         }
 
         // With a reference: 6 scores and 4 DockQ metrics for each decoy.
@@ -834,7 +979,8 @@ mod tests {
         let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
         let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
         let decoys = hof_decoys(hall_of_fame().entries(), &receptor, &ligand, None);
-        let text = to_cif(&run_info(), &receptor, &decoys, &[]);
+        let start_ligand = crate::utils::position_ligand(&receptor, ligand.clone());
+        let text = to_cif(&run_info(), &receptor, &start_ligand, &decoys, &[]);
         let blocks = cif::parse(&text).unwrap();
 
         let metrics = blocks[0].category("ma_qa_metric").unwrap();
