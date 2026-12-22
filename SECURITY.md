@@ -17,10 +17,10 @@ investigated and you will be kept informed of progress toward a fix.
 
 ## Scope
 
-gdock is a command-line scientific tool that processes PDB files locally. It
+gdock is a command-line scientific tool that processes mmCIF files locally. It
 does not handle authentication, network services, or sensitive user data.
 Relevant security concerns include:
 
-- Malformed PDB input causing crashes or unexpected behavior
+- Malformed mmCIF input causing crashes or unexpected behavior
 - Path traversal via output directory options
 - Dependency vulnerabilities

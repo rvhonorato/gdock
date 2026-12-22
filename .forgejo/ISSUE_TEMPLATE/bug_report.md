@@ -25,7 +25,7 @@ What actually happened. Include any error messages or unexpected output.
 
 ## Input Files
 
-If applicable, attach or describe the PDB files and restraints used.
+If applicable, attach or describe the mmCIF files and restraints used.
 
 ## Environment
 
