@@ -10,8 +10,8 @@ authors:
 repository-code: "https://codeberg.org/rvhonorato/gdock"
 url: "https://gdock.org"
 license: 0BSD
-version: "2.0.0-rc.2"
-date-released: 2026-02-01
+version: "3.0.0-rc.1"
+date-released: 2026-12-22
 keywords:
   - protein docking
   - genetic algorithm

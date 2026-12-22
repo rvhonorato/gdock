@@ -271,6 +271,7 @@ gdock run --receptor 1abc.cif:A --ligand 2xyz.cif:H --restraints 933:6
 
 gdock stops with an error, and prints the chains of the file, if the chain is
 not in it.
+
 ### Restraints
 
 Comma-separated list of residue pairs in `receptor:ligand` format:
