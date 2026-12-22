@@ -12,6 +12,7 @@ pub mod output;
 pub mod population;
 pub mod restraints;
 pub mod runner;
+pub mod similarity;
 pub mod structure;
 pub mod toppar;
 pub mod utils;
