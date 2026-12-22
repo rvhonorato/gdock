@@ -6,7 +6,9 @@ use std::path::Path;
 
 use crate::constants::{EnergyWeights, CONVERGENCE_THRESHOLD, CONVERGENCE_WINDOW};
 use crate::evaluator::Metrics;
+use crate::record::Record;
 use crate::runner::Decoy;
+use crate::select::Selection;
 
 /// Truecolor keeps this a fixed crimson regardless of the terminal's ANSI theme.
 pub(crate) fn brand(s: &str) -> ColoredString {
@@ -184,9 +186,9 @@ pub(crate) fn clustering(hof_len: usize) {
     );
 }
 
-/// Show the decoys as a table. The model number is the one in the output
-/// file, so a user finds the decoy in a viewer.
-pub(crate) fn model_table(decoys: &[Decoy], has_score: bool) {
+/// Show the decoys as a table. `first` is the model number of the first
+/// decoy in the output file, so a user finds the decoy in a viewer.
+pub(crate) fn model_table(decoys: &[Decoy], has_score: bool, first: usize) {
     let has_dockq = decoys.iter().any(|d| d.metrics.is_some());
     println!("\n{}", brand("📊 Models"));
 
@@ -205,7 +207,7 @@ pub(crate) fn model_table(decoys: &[Decoy], has_score: bool) {
     );
 
     for (index, decoy) in decoys.iter().enumerate() {
-        let model = crate::output::decoy_model_num(index);
+        let model = first + index;
         let mut parts = vec![format!("{model:>5}").bold().to_string()];
         if has_score {
             parts.push(format!("{:>8.1}", decoy.entry.fitness));
@@ -235,4 +237,35 @@ pub(crate) fn summary(n_models: usize, n_individuals: usize, path: &Path) {
 
 pub(crate) fn done() {
     println!("\n{}", "✨ Done!".bold().green());
+}
+
+/// What the `select` command is about to do.
+pub(crate) fn selection_header(source: &str, record: &Record, selection: &Selection) {
+    let grey = |s: String| s.truecolor(160, 160, 160);
+    println!(
+        "\n{} {} {}",
+        brand("🎯 gdock select"),
+        grey(format!("· {}", selection.criterion.as_str())),
+        grey(format!("· {source}"))
+    );
+    println!(
+        "  {}  {} individuals of {} generations",
+        grey("Run      ".to_string()),
+        record.individuals.len().to_string().bold(),
+        (record.run.generations_run + 1).to_string().bold()
+    );
+    println!(
+        "  {}  {}",
+        grey("Criteria ".to_string()),
+        selection.details()
+    );
+}
+
+pub(crate) fn selection_summary(n_models: usize, path: &Path) {
+    println!(
+        "\n{} {} models written to {}",
+        brand("💾"),
+        n_models.to_string().bold(),
+        path.display().to_string().truecolor(160, 160, 160)
+    );
 }

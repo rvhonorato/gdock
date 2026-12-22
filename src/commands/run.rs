@@ -6,6 +6,7 @@ use crate::api::{self, DockParams, DockRun};
 use crate::constants::EnergyWeights;
 use crate::evaluator::{self, Metrics};
 use crate::input::{Input, Reference};
+use crate::output;
 use crate::population;
 use crate::reporting;
 use crate::restraints;
@@ -79,7 +80,7 @@ pub fn run(config: RunConfig) {
 
     reporting::clustering(dock_run.entries().len());
     let decoys = dock_run.decoys();
-    reporting::model_table(&decoys, !debug_mode);
+    reporting::model_table(&decoys, !debug_mode, output::decoy_model_num(0));
 
     let path = out_dir.join("output.cif");
     fs::write(

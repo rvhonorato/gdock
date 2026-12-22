@@ -36,16 +36,13 @@ use std::fmt::Write;
 
 use crate::api::DockParams;
 use crate::cif::{self, Value};
-use crate::clustering::ClusteringConfig;
-use crate::constants::{
-    CONVERGENCE_WINDOW, HALL_OF_FAME_MAX_SIZE, HALL_OF_FAME_TOP_K, NUM_OUTPUT_MODELS,
-};
 use crate::evaluator::Metrics;
 use crate::hall_of_fame::HallOfFameEntry;
 use crate::input::{Input, Reference};
 use crate::population::Population;
+use crate::record::{Record, Settings};
 use crate::runner::Decoy;
-use crate::similarity::Thresholds;
+use crate::select::Selection;
 use crate::structure::Molecule;
 
 /// The settings and the result of a run, for `_gdock_run`.
@@ -104,52 +101,51 @@ fn optional(value: Option<impl ToString>) -> Value {
     value.map_or(Value::NotApplicable, text)
 }
 
-impl RunInfo {
-    /// The settings of the run, with their ModelCIF data type, for
-    /// `_ma_software_parameter`.
-    ///
-    /// The command line sets the parameters of the first group. The rest are
-    /// constants of this build. They are in the file because `select` reads
-    /// the file later, maybe with another version of gdock, and it must use
-    /// the values that the run used.
-    fn parameters(&self) -> Vec<(&'static str, Value, &'static str)> {
-        let p = &self.params;
-        let niche = Thresholds::default();
-        let clustering = ClusteringConfig::default();
-        vec![
-            ("seed", text(p.seed), "integer"),
-            ("population_size", text(p.population_size), "integer"),
-            ("max_generations", text(p.max_generations), "integer"),
-            ("w_vdw", text(p.weights.vdw), "float"),
-            ("w_elec", text(p.weights.elec), "float"),
-            ("w_desolv", text(p.weights.desolv), "float"),
-            ("w_air", text(p.weights.air), "float"),
-            ("w_clash", text(p.weights.clash), "float"),
-            ("convergence_window", text(CONVERGENCE_WINDOW), "integer"),
-            (
-                "hall_of_fame_max_size",
-                text(HALL_OF_FAME_MAX_SIZE),
-                "integer",
-            ),
-            ("hall_of_fame_top_k", text(HALL_OF_FAME_TOP_K), "integer"),
-            ("uniqueness_rotation", text(niche.rotation), "float"),
-            ("uniqueness_translation", text(niche.translation), "float"),
-            ("fcc_cutoff", text(clustering.fcc_cutoff), "float"),
-            ("fcc_strictness", text(clustering.strictness), "float"),
-            (
-                "contact_distance",
-                text(clustering.contact_distance),
-                "float",
-            ),
-            (
-                "min_cluster_size",
-                text(clustering.min_cluster_size),
-                "integer",
-            ),
-            ("num_output_models", text(NUM_OUTPUT_MODELS), "integer"),
-        ]
-    }
+/// The settings of a run, with their ModelCIF data type, for
+/// `_ma_software_parameter`.
+///
+/// The command line sets the first eight. The rest are constants of the
+/// build that ran. They are in the file because `select` reads the file
+/// later, maybe with another version of gdock, and it must use the values
+/// that the run used. A `models.cif` writes the values of its run file, so
+/// it states the same settings as the run.
+fn settings_parameters(s: &Settings) -> Vec<(&'static str, Value, &'static str)> {
+    let p = &s.params;
+    vec![
+        ("seed", text(p.seed), "integer"),
+        ("population_size", text(p.population_size), "integer"),
+        ("max_generations", text(p.max_generations), "integer"),
+        ("w_vdw", text(p.weights.vdw), "float"),
+        ("w_elec", text(p.weights.elec), "float"),
+        ("w_desolv", text(p.weights.desolv), "float"),
+        ("w_air", text(p.weights.air), "float"),
+        ("w_clash", text(p.weights.clash), "float"),
+        ("convergence_window", text(s.convergence_window), "integer"),
+        (
+            "hall_of_fame_max_size",
+            text(s.hall_of_fame_max_size),
+            "integer",
+        ),
+        ("hall_of_fame_top_k", text(s.hall_of_fame_top_k), "integer"),
+        ("uniqueness_rotation", text(s.niche.rotation), "float"),
+        ("uniqueness_translation", text(s.niche.translation), "float"),
+        ("fcc_cutoff", text(s.clustering.fcc_cutoff), "float"),
+        ("fcc_strictness", text(s.clustering.strictness), "float"),
+        (
+            "contact_distance",
+            text(s.clustering.contact_distance),
+            "float",
+        ),
+        (
+            "min_cluster_size",
+            text(s.clustering.min_cluster_size),
+            "integer",
+        ),
+        ("num_output_models", text(s.num_output_models), "integer"),
+    ]
+}
 
+impl RunInfo {
     /// The inputs and the settings are in `_ma_data` and
     /// `_ma_software_parameter`. These items have no ModelCIF place.
     fn items(&self) -> [(&'static str, Value); 4] {
@@ -193,12 +189,18 @@ pub const INPUTS: [InputModel; 2] = [
 /// How many models come before the decoys.
 pub const INPUT_MODELS: usize = INPUTS.len();
 
-/// The `atom_site` model number of the decoy at `index` of the decoy list.
-/// Every caller that numbers a decoy uses this, so the layout of the file is
-/// stated one time.
+/// The `atom_site` model number of the decoy at `index` of the decoy list of
+/// a run file, where the input models come first. A `models.cif` holds no
+/// input model, so its decoys start at 1.
 pub fn decoy_model_num(index: usize) -> usize {
-    index + 1 + INPUT_MODELS
+    index + FIRST_DECOY_OF_A_RUN
 }
+
+/// The model number of the first decoy of a run file.
+const FIRST_DECOY_OF_A_RUN: usize = 1 + INPUT_MODELS;
+
+/// The model number of the first decoy of a `models.cif`.
+pub const FIRST_MODEL_OF_A_SELECTION: usize = 1;
 
 /// The `_ma_data.id` of the datasets that a model points to. The row order
 /// of `_ma_data` has no meaning, so these three come first and their ids are
@@ -312,12 +314,20 @@ pub fn to_cif(
     decoys: &[Decoy],
     individuals: &[Individual],
 ) -> String {
+    let settings = Settings::of_this_build(run.params.clone());
     let mut out = String::new();
     cif::write_header(&mut out, &modelcif::DICTIONARY);
-    modelcif::write_protocol(&mut out, run);
+    modelcif::write_protocol(
+        &mut out,
+        &settings,
+        Some((&run.receptor, &run.ligand)),
+        run.restraint_pairs,
+        run.reference.as_ref(),
+        None,
+    );
     cif::write_items(&mut out, "gdock_run", &run.items());
-    modelcif::write_models(&mut out, decoys);
-    modelcif::write_clusters(&mut out, decoys);
+    modelcif::write_models(&mut out, &INPUTS, decoys);
+    modelcif::write_clusters(&mut out, FIRST_DECOY_OF_A_RUN, decoys);
     // Each model is two parts, so every model has the same type: the two
     // inputs are each one part and an empty part, and a decoy is the
     // receptor and its docked ligand.
@@ -327,7 +337,12 @@ pub fn to_cif(
         .chain(decoys.iter().map(|d| (&receptor.0[..], &d.ligand.0[..])))
         .map(|(first, second)| first.iter().chain(second));
     cif::write_atoms(&mut out, models);
-    modelcif::write_scores(&mut out, run, decoys);
+    modelcif::write_scores(
+        &mut out,
+        FIRST_DECOY_OF_A_RUN,
+        run.reference.is_some(),
+        decoys,
+    );
     let input_rows = INPUTS
         .iter()
         .enumerate()
@@ -348,16 +363,67 @@ pub fn to_cif(
     out
 }
 
+/// Give the `models.cif` text of one selection: the decoys that it picked,
+/// numbered from 1, with the criteria that picked them.
+///
+/// The file holds no input model. It names the run file in `_ma_data`, so a
+/// reader goes back to the full trace of the run. `individuals` are the rows
+/// of these decoys, so that the pointers of `_gdock_model` name rows that
+/// the file holds.
+pub fn to_models_cif(
+    record: &Record,
+    source: &str,
+    selection: &Selection,
+    decoys: &[Decoy],
+    individuals: &[Individual],
+) -> String {
+    let step = modelcif::SelectionStep { source, selection };
+    let with_metrics = decoys.iter().any(|d| d.metrics.is_some());
+    let mut out = String::new();
+    cif::write_header(&mut out, &modelcif::DICTIONARY);
+    modelcif::write_protocol(
+        &mut out,
+        &record.settings,
+        None,
+        record.run.restraint_pairs,
+        None,
+        Some(&step),
+    );
+    cif::write_items(&mut out, "gdock_run", &record.run.items());
+    modelcif::write_models(&mut out, &[], decoys);
+    modelcif::write_clusters(&mut out, FIRST_MODEL_OF_A_SELECTION, decoys);
+    cif::write_atoms(
+        &mut out,
+        decoys
+            .iter()
+            .map(|d| record.receptor.0.iter().chain(&d.ligand.0)),
+    );
+    modelcif::write_scores(&mut out, FIRST_MODEL_OF_A_SELECTION, with_metrics, decoys);
+    let rows: Vec<Vec<Value>> = decoys
+        .iter()
+        .enumerate()
+        .map(|(i, d)| model_row(FIRST_MODEL_OF_A_SELECTION + i, d))
+        .collect();
+    cif::write_loop(&mut out, "gdock_model", &MODEL_COLUMNS, &rows);
+    if !individuals.is_empty() {
+        write_individuals(&mut out, individuals);
+    }
+    out
+}
+
 /// The ModelCIF categories (`mmcif_ma.dic`). Three of them are mandatory in
 /// a ModelCIF file: `_ma_data`, `_ma_protocol_step` and `_ma_model_list`.
 /// The scores in `_ma_qa_metric_global` are copies of the `_gdock_individual`
 /// values, so that a ModelCIF reader finds them in the standard place.
 mod modelcif {
-    use super::{optional, text, Decoy, RunInfo, Value, DECOYS_DATA, INPUTS};
+    use super::{optional, text, Decoy, InputModel, Value, DECOYS_DATA};
     use crate::cif::{self, Dictionary, GDOCK_SOFTWARE_ID};
     use crate::evaluator::Metrics;
     use crate::hall_of_fame::HallOfFameEntry;
+    use crate::input::{Input, Reference};
+    use crate::record::Settings;
     use crate::runner::Cluster;
+    use crate::select::Selection;
 
     /// ModelCIF, the extension of PDBx for computed models. It also defines
     /// every PDBx item, so the file names only this dictionary.
@@ -369,6 +435,8 @@ mod modelcif {
 
     const SOFTWARE_GROUP: usize = 1;
     const PARAMETER_GROUP: usize = 1;
+    /// The software group and the parameter group of a selection.
+    const SELECTION_GROUP: usize = 2;
 
     /// Give each row an ordinal from 1 in its first column.
     fn numbered(rows: impl IntoIterator<Item = Vec<Value>>) -> Vec<Vec<Value>> {
@@ -378,27 +446,67 @@ mod modelcif {
             .collect()
     }
 
-    /// The software, its settings, the datasets and the steps of the run.
-    pub(super) fn write_protocol(out: &mut String, run: &RunInfo) {
-        cif::write_items(
+    /// The settings of a selection: its own software group, so that a reader
+    /// tells the parameters of the run from the parameters of the selection.
+    pub(super) struct SelectionStep<'a> {
+        /// The run file that the decoys come from.
+        pub source: &'a str,
+        pub selection: &'a Selection,
+    }
+
+    /// The software, its settings, the datasets and the steps.
+    ///
+    /// `settings` are the settings of the run, which a `models.cif` takes
+    /// from the run file, not from this build. With a `step`, the file is a
+    /// selection: it names the run file as its dataset and adds the step
+    /// that made it.
+    pub(super) fn write_protocol(
+        out: &mut String,
+        settings: &Settings,
+        inputs: Option<(&Input, &Input)>,
+        restraint_pairs: usize,
+        reference: Option<&Reference>,
+        step: Option<&SelectionStep>,
+    ) {
+        let groups = [Some(SOFTWARE_GROUP), step.map(|_| SELECTION_GROUP)];
+        let software = groups
+            .into_iter()
+            .flatten()
+            .map(|group| vec![text(group), text(GDOCK_SOFTWARE_ID), text(group)]);
+        cif::write_loop(
             out,
             "ma_software_group",
             &[
-                ("ordinal_id", text(1)),
-                ("group_id", text(SOFTWARE_GROUP)),
-                ("software_id", text(GDOCK_SOFTWARE_ID)),
-                ("parameter_group_id", text(PARAMETER_GROUP)),
+                "ordinal_id",
+                "group_id",
+                "software_id",
+                "parameter_group_id",
             ],
+            &numbered(software),
         );
 
-        let parameters = run.parameters().into_iter().map(|(name, value, kind)| {
-            vec![text(PARAMETER_GROUP), name.into(), value, kind.into()]
-        });
+        let run_parameters =
+            super::settings_parameters(settings)
+                .into_iter()
+                .map(|(name, value, kind)| {
+                    vec![text(PARAMETER_GROUP), name.into(), value, kind.into()]
+                });
+        let selection_parameters =
+            step.into_iter()
+                .flat_map(|s| s.selection.parameters())
+                .map(|(name, value, kind)| {
+                    vec![
+                        text(SELECTION_GROUP),
+                        name.into(),
+                        value.into(),
+                        kind.into(),
+                    ]
+                });
         cif::write_loop(
             out,
             "ma_software_parameter",
             &["parameter_id", "group_id", "name", "value", "data_type"],
-            &numbered(parameters),
+            &numbered(run_parameters.chain(selection_parameters)),
         );
 
         let dataset = |name: String, kind: &str, other: Option<&str>| -> Vec<Value> {
@@ -406,19 +514,34 @@ mod modelcif {
         };
         // The first three rows get DECOYS_DATA, RECEPTOR_DATA and
         // LIGAND_DATA, in this order, because `numbered` counts from 1.
-        let mut data = vec![
-            dataset("docked decoys".to_string(), "model coordinates", None),
-            dataset(run.receptor.to_string(), "input structure", None),
-            dataset(run.ligand.to_string(), "input structure", None),
-        ];
-        if run.restraint_pairs > 0 {
+        let mut data = vec![dataset(
+            "docked decoys".to_string(),
+            "model coordinates",
+            None,
+        )];
+        match inputs {
+            Some((receptor, ligand)) => data.extend([
+                dataset(receptor.to_string(), "input structure", None),
+                dataset(ligand.to_string(), "input structure", None),
+            ]),
+            // A selection holds no input model, so it names the run file
+            // that holds them instead.
+            None => data.push(dataset(
+                step.expect("a file without inputs is a selection")
+                    .source
+                    .to_string(),
+                "other",
+                Some("the gdock run file that these decoys come from"),
+            )),
+        }
+        if restraint_pairs > 0 {
             data.push(dataset(
                 "restraint pairs".to_string(),
                 "spatial restraints",
                 None,
             ));
         }
-        if let Some(reference) = &run.reference {
+        if let Some(reference) = reference {
             data.push(dataset(
                 reference.to_string(),
                 "other",
@@ -432,31 +555,34 @@ mod modelcif {
             &numbered(data),
         );
 
-        let steps = [
-            (
-                "modeling",
-                "docking",
-                "Genetic algorithm search of rigid-body ligand placements, \
-                 scored by the gdock energy function",
-            ),
-            (
+        let docking = (
+            "modeling",
+            "docking",
+            "Genetic algorithm search of rigid-body ligand placements, \
+             scored by the gdock energy function"
+                .to_string(),
+            SOFTWARE_GROUP,
+        );
+        let mut steps = vec![docking];
+        if let Some(step) = step {
+            steps.push((
                 "model selection",
                 "selection",
-                "FCC clustering of the Hall of Fame; output of the cluster \
-                 centres and the five best decoys by score",
-            ),
-        ];
+                step.selection.details(),
+                SELECTION_GROUP,
+            ));
+        }
         let steps = steps
             .into_iter()
             .enumerate()
-            .map(|(i, (method, name, details))| {
+            .map(|(i, (method, name, details, group))| {
                 vec![
                     text(1),
                     text(i + 1),
                     method.into(),
                     name.into(),
                     details.into(),
-                    text(SOFTWARE_GROUP),
+                    text(group),
                 ]
             });
         cif::write_loop(
@@ -478,8 +604,8 @@ mod modelcif {
     /// One `_ma_model_list` row for each model. Its `ordinal_id` is the
     /// `pdbx_PDB_model_num` of the model in `atom_site`: the two inputs
     /// first, then the decoys.
-    pub(super) fn write_models(out: &mut String, decoys: &[Decoy]) {
-        let rows = INPUTS
+    pub(super) fn write_models(out: &mut String, inputs: &[InputModel], decoys: &[Decoy]) {
+        let rows = inputs
             .iter()
             .map(|input| {
                 vec![
@@ -514,11 +640,11 @@ mod modelcif {
     /// One model group for each cluster. The file holds only the centre of
     /// each cluster, so the group has one member, and its details give the
     /// cluster size.
-    pub(super) fn write_clusters(out: &mut String, decoys: &[Decoy]) {
+    pub(super) fn write_clusters(out: &mut String, first: usize, decoys: &[Decoy]) {
         let mut centres: Vec<(usize, Cluster)> = decoys
             .iter()
             .enumerate()
-            .filter_map(|(i, d)| d.cluster.map(|c| (super::decoy_model_num(i), c)))
+            .filter_map(|(i, d)| d.cluster.map(|c| (first + i, c)))
             .collect();
         centres.sort_by_key(|(_, c)| c.rank);
         // A loop with no rows is not valid CIF.
@@ -656,8 +782,13 @@ mod modelcif {
     /// The scores of each decoy: `_ma_qa_metric` and `_ma_qa_metric_global`.
     /// A metric value cannot be `?`, so a run without a reference has no
     /// DockQ rows at all.
-    pub(super) fn write_scores(out: &mut String, run: &RunInfo, decoys: &[Decoy]) {
-        let reference = if run.reference.is_some() {
+    pub(super) fn write_scores(
+        out: &mut String,
+        first: usize,
+        with_metrics: bool,
+        decoys: &[Decoy],
+    ) {
+        let reference = if with_metrics {
             &REFERENCE_SCORES[..]
         } else {
             &[]
@@ -690,7 +821,7 @@ mod modelcif {
             let reference_values = metrics
                 .into_iter()
                 .flat_map(|m| REFERENCE_SCORES.iter().map(move |r| (r.value)(m)));
-            let model = super::decoy_model_num(n);
+            let model = first + n;
             scores
                 .chain(reference_values)
                 .enumerate()
@@ -710,6 +841,7 @@ mod tests {
     use super::*;
     use crate::hall_of_fame::HallOfFame;
     use crate::runner::hof_decoys;
+    use crate::select::Selection;
     use crate::structure::read_structure;
     use std::f64::consts::PI;
 
@@ -1011,5 +1143,104 @@ mod tests {
         assert!(!text.contains("DockQ"));
         // No reference dataset either.
         assert!(!text.contains("reference complex"));
+    }
+
+    /// A short run, read back as a record, and a selection of its decoys.
+    fn selected() -> (crate::record::Record, Selection, Vec<Decoy>) {
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let params = DockParams {
+            max_generations: 3,
+            population_size: 20,
+            ..DockParams::default()
+        };
+        let run = crate::api::dock(receptor, ligand, &[(933, 6)], &params);
+        let decoys = run.decoys();
+        let text = run.to_cif(run_info().receptor, run_info().ligand, None, &decoys);
+        let record = crate::record::read(&text, "run.cif").unwrap();
+        let selection = Selection {
+            top: 3,
+            ..Selection::of(&record, crate::select::Criterion::Rank)
+        };
+        let decoys = crate::select::select(&record, &selection);
+        (record, selection, decoys)
+    }
+
+    #[test]
+    fn a_models_file_holds_the_decoys_and_the_criteria() {
+        let (record, selection, decoys) = selected();
+        let individuals = crate::select::individuals_of(&record, &decoys);
+        let text = to_models_cif(&record, "run.cif", &selection, &decoys, &individuals);
+        let blocks = cif::parse(&text).unwrap();
+        let block = &blocks[0];
+
+        // The decoys are the models, numbered from 1, with no input model.
+        let models = block.category("ma_model_list").unwrap();
+        assert_eq!(models.row_count(), decoys.len());
+        let names: Vec<&str> = models
+            .rows()
+            .map(|r| r[models.column("model_name").unwrap()].unwrap())
+            .collect();
+        assert_eq!(names[0], "decoy 1");
+        assert!(!text.contains("input receptor"));
+        let rows = block.category("gdock_model").unwrap();
+        let first = rows.rows().next().unwrap();
+        assert_eq!(first[rows.column("model_num").unwrap()], Some("1"));
+        assert_eq!(first[rows.column("kind").unwrap()], Some("decoy"));
+
+        // Each model is a complex of both chains.
+        for model in 1..=decoys.len() {
+            assert_eq!(model_x(block, model, "A").len(), record.receptor.0.len());
+            assert_eq!(
+                model_x(block, model, "B").len(),
+                record.start_ligand.0.len()
+            );
+        }
+
+        // The run file is the dataset that the decoys come from.
+        let data = block.category("ma_data").unwrap();
+        let names: Vec<&str> = data
+            .rows()
+            .map(|r| r[data.column("name").unwrap()].unwrap())
+            .collect();
+        assert!(names.contains(&"run.cif"), "{names:?}");
+
+        // The settings of the run, then the criteria of the selection.
+        let parameters = block.category("ma_software_parameter").unwrap();
+        let group = parameters.column("group_id").unwrap();
+        let name = parameters.column("name").unwrap();
+        let of_group = |wanted: &str| -> Vec<&str> {
+            parameters
+                .rows()
+                .filter(|r| r[group] == Some(wanted))
+                .map(|r| r[name].unwrap())
+                .collect()
+        };
+        assert!(of_group("1").contains(&"seed"));
+        assert_eq!(of_group("2")[0], "criterion");
+        let steps = block.category("ma_protocol_step").unwrap();
+        assert_eq!(steps.row_count(), 2);
+        let selection_step = steps.rows().nth(1).unwrap();
+        assert_eq!(
+            selection_step[steps.column("method_type").unwrap()],
+            Some("model selection")
+        );
+        assert_eq!(
+            selection_step[steps.column("software_group_id").unwrap()],
+            Some("2")
+        );
+        assert!(text.contains(&selection.details()));
+
+        // Each model points to an individual row that the file holds.
+        let individuals = block.category("gdock_individual").unwrap();
+        assert_eq!(individuals.row_count(), decoys.len());
+        let column = |item: &str| individuals.column(item).unwrap();
+        for row in rows.rows() {
+            let link = |item: &str| row[rows.column(item).unwrap()];
+            assert!(individuals.rows().any(|i| {
+                i[column("generation")] == link("generation")
+                    && i[column("individual")] == link("individual")
+            }));
+        }
     }
 }

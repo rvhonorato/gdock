@@ -5,6 +5,7 @@ use crate::structure::{read_structure, Molecule};
 pub mod restraints;
 pub mod run;
 pub mod score;
+pub mod select;
 
 /// Stop the program on an error, and show the reason to the user.
 pub fn or_exit<T>(result: Result<T, String>) -> T {

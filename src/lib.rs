@@ -13,6 +13,7 @@ pub mod population;
 pub mod record;
 pub mod restraints;
 pub mod runner;
+pub mod select;
 pub mod similarity;
 pub mod structure;
 pub mod toppar;

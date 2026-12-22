@@ -9,7 +9,7 @@
 //! an old file keeps its own niche and its own cutoffs.
 
 use crate::api::DockParams;
-use crate::cif::{self, Block, Category};
+use crate::cif::{self, Block, Category, Value};
 use crate::clustering::ClusteringConfig;
 use crate::constants::EnergyWeights;
 use crate::evaluator::Metrics;
@@ -42,7 +42,8 @@ impl Record {
     }
 }
 
-/// The settings of the run, from `_ma_software_parameter`.
+/// The settings of the run, from `_ma_software_parameter`. A run that is
+/// about to be written gives [`Settings::of_this_build`].
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub params: DockParams,
@@ -55,6 +56,22 @@ pub struct Settings {
     pub num_output_models: usize,
 }
 
+impl Settings {
+    /// The settings that a run of this build uses: the parameters of the
+    /// command line, and the constants that no flag sets.
+    pub fn of_this_build(params: DockParams) -> Self {
+        Self {
+            params,
+            convergence_window: crate::constants::CONVERGENCE_WINDOW,
+            hall_of_fame_max_size: crate::constants::HALL_OF_FAME_MAX_SIZE,
+            hall_of_fame_top_k: crate::constants::HALL_OF_FAME_TOP_K,
+            niche: Thresholds::default(),
+            clustering: ClusteringConfig::default(),
+            num_output_models: crate::constants::NUM_OUTPUT_MODELS,
+        }
+    }
+}
+
 /// The result of the run, from `_gdock_run`.
 #[derive(Debug, Clone)]
 pub struct RunSummary {
@@ -62,6 +79,26 @@ pub struct RunSummary {
     pub generations_run: u64,
     pub converged_early: bool,
     pub debug: bool,
+}
+
+impl RunSummary {
+    /// The `_gdock_run` items again, so that a `models.cif` states the run
+    /// that its decoys come from.
+    pub fn items(&self) -> [(&'static str, Value); 4] {
+        let yes_no = |value: bool| Value::from(if value { "yes" } else { "no" });
+        [
+            (
+                "restraint_pairs",
+                Value::from(self.restraint_pairs.to_string()),
+            ),
+            (
+                "generations_run",
+                Value::from(self.generations_run.to_string()),
+            ),
+            ("converged_early", yes_no(self.converged_early)),
+            ("debug", yes_no(self.debug)),
+        ]
+    }
 }
 
 /// Read a run file. `source` names the file in the errors.
