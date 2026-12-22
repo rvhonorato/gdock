@@ -15,7 +15,7 @@ import { downloadText, readFileAsArrayBufferChunked } from "./utils";
 type DockState = 'idle' | 'running' | 'done' | 'error';
 
 /** The version of the saved .gdock files. Version 1 had PDB input. */
-const JOB_VERSION = 2;
+const JOB_VERSION = 3;
 
 export function DockJob() {
   const [receptor, setReceptor] = useState<Structure | null>(null);
@@ -78,8 +78,8 @@ export function DockJob() {
       const buffer = await readFileAsArrayBufferChunked(file);
       const decompressed = gunzipSync(new Uint8Array(buffer));
       const json = JSON.parse(new TextDecoder().decode(decompressed));
-      if (json.version === 1) {
-        showError('This .gdock file is from an older gdock version, with PDB input. Run the job again with mmCIF files.');
+      if (json.version === 1 || json.version === 2) {
+        showError('This .gdock file is from an older gdock version. Run the job again.');
         return;
       }
       if (json.version !== JOB_VERSION) {
@@ -342,7 +342,7 @@ export function DockJob() {
           {/* Download all + Save job */}
           <div className="flex justify-center gap-3 flex-wrap">
             <button
-              onClick={() => downloadText(result.output, 'output.cif')}
+              onClick={() => downloadText(result.modelsCif, 'models.cif')}
               className="flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-sm font-medium
               border border-emerald-500 dark:border-emerald-600
               text-emerald-600 dark:text-emerald-400
@@ -352,7 +352,21 @@ export function DockJob() {
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
               </svg>
-              Download output.cif
+              Download models.cif
+            </button>
+            <button
+              onClick={() => downloadText(result.output, 'run.cif')}
+              className="flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-sm font-medium
+              border border-slate-300 dark:border-slate-600
+              text-slate-600 dark:text-slate-300
+              hover:bg-slate-50 dark:hover:bg-slate-800/60
+              transition-colors mb-4"
+              title="Every individual of every generation, for `gdock select`"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              Download run.cif
             </button>
             <button
               onClick={handleSaveJob}

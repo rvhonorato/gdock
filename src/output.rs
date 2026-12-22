@@ -825,7 +825,6 @@ mod modelcif {
 mod tests {
     use super::*;
     use crate::hall_of_fame::HallOfFame;
-    use crate::runner::hof_decoys;
     use crate::select::Selection;
     use crate::structure::read_structure;
     use std::f64::consts::PI;
@@ -866,23 +865,6 @@ mod tests {
                 debug: false,
             },
         }
-    }
-
-    #[test]
-    fn hof_decoys_give_each_decoy_one_time_in_the_sequence_of_the_score() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
-        let hof = hall_of_fame();
-
-        // Each decoy is a cluster centre and also one of the best by score.
-        let decoys = hof_decoys(hof.entries(), &receptor, &ligand, None);
-
-        assert_eq!(decoys.len(), 2);
-        assert_eq!(decoys[0].entry.fitness, -100.0);
-        assert_eq!(decoys[0].score_rank, 1);
-        assert_eq!(decoys[1].score_rank, 2);
-        assert!(decoys.iter().all(|d| d.cluster.is_some()));
-        assert!(decoys.iter().all(|d| d.metrics.is_none()));
     }
 
     /// The x coordinates of one model of `atom_site`, for one chain.

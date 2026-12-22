@@ -124,12 +124,14 @@ export interface DockingOutput {
   generationsRun: number;
   /** True if the GA stopped before the maximum number of generations */
   convergedEarly: boolean;
-  /** Wall-clock time for the GA run in milliseconds (measured in the worker) */
+  /** Wall-clock time for the run and the selection, in milliseconds */
   executionTimeMs: number;
-  /** The cluster centres and the five best decoys, best score first. */
+  /** The decoys of the selection, best first. */
   models: ModelOutput[];
-  /** The output.cif text, as the CLI `run` writes it. */
+  /** The run file text, as the CLI `run` writes it. */
   output: string;
+  /** The models.cif text of the selection, as the CLI `select` writes it. */
+  modelsCif: string;
 }
 
 /** Restraint pairs from the interface of a complex in the bound position. */
@@ -155,6 +157,12 @@ export interface DockingOptions {
   maxGenerations?: number;
   seed?: number;
   populationSize?: number;
+  /** How the models are picked from the run. Default: 'rank'. */
+  criterion?: 'rank' | 'cluster';
+  /** How many models to give. Default: the value in the run file. */
+  top?: number;
+  /** The term that 'rank' sorts by. Default: 'score'. */
+  orderedBy?: 'score' | 'vdw' | 'elec' | 'desolv' | 'air' | 'clash';
 }
 
 export function runDocking(

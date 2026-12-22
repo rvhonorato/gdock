@@ -1,5 +1,5 @@
 import { loadStructure, type Structure } from "../../../hooks/useGdockWasm";
-import { readFileAsTextChunked } from "./utils";
+import { readStructureFile } from "./utils";
 
 interface Props {
   label: "Receptor" | "Ligand";
@@ -8,12 +8,12 @@ interface Props {
   onError: (message: string) => void;
 }
 
-/** An mmCIF upload card. A file with several chains also gets a chain picker. */
+/** An mmCIF upload card, gzipped or not. A file with several chains also gets a chain picker. */
 export function StructureUpload({ label, structure, onChange, onError }: Props) {
   async function handleFile(file: File | null) {
     if (!file) { onChange(null); return; }
     try {
-      onChange(await loadStructure(file.name, await readFileAsTextChunked(file)));
+      onChange(await loadStructure(file.name, await readStructureFile(file)));
     } catch (e) {
       onChange(null);
       onError(String(e));
@@ -37,7 +37,7 @@ export function StructureUpload({ label, structure, onChange, onError }: Props) 
       >
         <input
           type="file"
-          accept=".cif"
+          accept=".cif,.cif.gz,.gz"
           aria-label={`${label} file`}
           className="absolute inset-0 opacity-0 cursor-pointer"
           onChange={(e) => handleFile(e.target.files?.[0] ?? null)}
@@ -58,7 +58,7 @@ export function StructureUpload({ label, structure, onChange, onError }: Props) 
                 d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
             </svg>
             <span className="text-sm font-medium text-slate-600 dark:text-slate-300 group-hover:text-accent-500 transition-colors">{label}</span>
-            <span className="text-xs text-slate-400 dark:text-slate-500">.cif file</span>
+            <span className="text-xs text-slate-400 dark:text-slate-500">.cif or .cif.gz file</span>
           </>
         )}
       </label>

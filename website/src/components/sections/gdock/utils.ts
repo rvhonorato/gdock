@@ -1,4 +1,24 @@
+import { gunzipSync } from "fflate";
+
 export type JobMode = "score" | "dock";
+
+/** True if the bytes start with the gzip magic number. */
+function isGzip(head: Uint8Array): boolean {
+  return head[0] === 0x1f && head[1] === 0x8b;
+}
+
+/**
+ * Read an mmCIF file as text, gzipped or not.
+ *
+ * This looks at the first bytes, not at the file name, because a download can
+ * lose the `.gz` suffix.
+ */
+export async function readStructureFile(file: File): Promise<string> {
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (!isGzip(head)) return readFileAsTextChunked(file);
+  const bytes = new Uint8Array(await readFileAsArrayBufferChunked(file));
+  return new TextDecoder().decode(gunzipSync(bytes));
+}
 
 /** Save text as a file through the browser download. */
 export function downloadText(content: string, filename: string, type = "chemical/x-mmcif") {

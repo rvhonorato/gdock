@@ -99,7 +99,10 @@ describe('DockJob (real WASM)', () => {
     // Stats panel
     expect(within(container).getByText('generations')).toBeInTheDocument();
     expect(within(container).getByText('total runtime')).toBeInTheDocument();
-    expect(within(container).getByRole('button', { name: /download output\.cif/i })).toBeInTheDocument();
+    // The run writes the trace, and the selection writes the models, so both
+    // files are offered.
+    expect(within(container).getByRole('button', { name: /download models\.cif/i })).toBeInTheDocument();
+    expect(within(container).getByRole('button', { name: /download run\.cif/i })).toBeInTheDocument();
 
     expect(within(container).getByText('decoy 1')).toBeInTheDocument();
 
@@ -111,9 +114,10 @@ describe('DockJob (real WASM)', () => {
     cells.forEach(cell => {
       expect(isFinite(parseFloat(cell.textContent ?? ''))).toBe(true);
     });
-    // At least one decoy is a cluster centre, so not every row has '—'.
+    // The selection uses the 'rank' criterion, so no decoy is a cluster
+    // centre and every row shows '—' in the cluster column.
     const rows = within(container).getAllByText(/^decoy \d+$/).length;
     const dashes = within(container).queryAllByText('—').length;
-    expect(dashes).toBeLessThan(rows);
+    expect(dashes).toBeGreaterThanOrEqual(rows);
   }, 250_000);
 });

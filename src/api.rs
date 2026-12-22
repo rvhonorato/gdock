@@ -16,7 +16,7 @@ use crate::output::{self, Individual, RunInfo};
 use crate::population::Population;
 use crate::record::RunSummary;
 use crate::restraints::create_ambiguous_restraints_from_pairs;
-use crate::runner::{hof_decoys, run_ga, Decoy};
+use crate::runner::run_ga;
 use crate::structure::Molecule;
 use crate::utils::position_ligand;
 
@@ -81,7 +81,6 @@ pub struct DockRun {
     entries: Vec<HallOfFameEntry>,
     individuals: Vec<Individual>,
     restraint_pairs: usize,
-    reference: Option<Evaluator>,
     debug: bool,
 }
 
@@ -99,18 +98,6 @@ impl DockRun {
     /// Each individual of each generation.
     pub fn individuals(&self) -> &[Individual] {
         &self.individuals
-    }
-
-    /// The output decoys: the cluster centres and the best decoys by score,
-    /// in the sequence of their score. With a reference, each decoy has its
-    /// DockQ metrics. This call does the FCC clustering.
-    pub fn decoys(&self) -> Vec<Decoy> {
-        hof_decoys(
-            &self.entries,
-            &self.receptor,
-            &self.ligand,
-            self.reference.as_ref(),
-        )
     }
 
     /// Give the run file text: the trace of the run, and the two models that
@@ -205,7 +192,6 @@ where
         entries: ga.hall_of_fame.entries().to_vec(),
         individuals,
         restraint_pairs: pairs.len(),
-        reference,
         debug,
     }
 }
@@ -245,11 +231,12 @@ mod tests {
         let (receptor, ligand) = inputs();
         let a = dock(receptor.clone(), ligand.clone(), &[], &quick_params());
         let b = dock(receptor, ligand, &[], &quick_params());
-        let (ra, rb) = (a.decoys(), b.decoys());
+        let (ra, rb) = (a.individuals(), b.individuals());
         assert!(!ra.is_empty());
         assert_eq!(ra.len(), rb.len());
-        for (x, y) in ra.iter().zip(&rb) {
+        for (x, y) in ra.iter().zip(rb) {
             assert_eq!(x.entry.fitness, y.entry.fitness);
+            assert_eq!(x.entry.genes, y.entry.genes);
         }
     }
 
@@ -294,7 +281,6 @@ mod tests {
 
         assert_eq!(run.individuals().len(), calls * 20);
         assert!(run.individuals().iter().all(|i| i.metrics.is_some()));
-        assert!(run.decoys().iter().all(|d| d.metrics.is_some()));
     }
 
     #[test]

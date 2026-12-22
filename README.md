@@ -720,7 +720,7 @@ The package is written to `wasm/pkg/`.
 ### JavaScript usage
 
 ```ts
-import init, { list_chains, run_docking, score_structures } from "./pkg/gdock_wasm.js";
+import init, { list_chains, run_docking, score_structures, select } from "./pkg/gdock_wasm.js";
 
 await init();
 
@@ -731,13 +731,21 @@ const scores = score_structures(complexCif, complexCif, "A", "B", 0.4, 0.05, 3.4
 console.log(scores.total);
 
 const pairs = JSON.stringify([[933, 6], [936, 8]]);
-const result = run_docking(complexCif, complexCif, "A", "B", pairs);
-console.log(result.models[0].score);
-console.log(result.output); // the run file text
+
+// Step 1: run. This gives the trace of the run and no model.
+const run = run_docking(complexCif, complexCif, "A", "B", pairs);
+console.log(run.output); // the run file text
+
+// Step 2: select. The run file holds every individual, so a new criterion
+// needs no new run.
+const best = select(run.output, "rank", 5);
+console.log(best.models[0].score);
+const centres = select(run.output, "cluster");
+console.log(centres.output); // the models.cif text
 ```
 
 `run_docking` blocks until the docking is complete. Call it from a Web Worker
-to keep the page responsive.
+to keep the page responsive. `select` is fast, because it does no docking.
 
 ### Functions
 
@@ -748,7 +756,8 @@ one chain.
 | Function | Python function |
 |---|---|
 | `score_structures(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, w_vdw, w_elec, w_desolv, w_clash?)` | `score` |
-| `run_docking(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `run` and `select` |
+| `run_docking(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `run` |
+| `select(run_cif, criterion?, top?, ordered_by?, fcc_cutoff?, contact_distance?, min_cluster_size?, pool?, source?)` | `select` |
 | `generate_restraints(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, cutoff?, mode?)` | `generate_restraints` |
 | `tbl_to_pairs(tbl)` | `tbl_to_pairs` |
 | `list_chains(cif)` | none |
@@ -765,12 +774,14 @@ The differences from the Python functions are:
   Use `"[]"` for a docking without restraints.
 - `max_generations` and `seed` are `BigInt` values, for example `250n`.
 - Each model also has `ligandCif`, the docked ligand without the receptor.
-- There are no `contacts`, `cluster_contacts` and `select` functions.
-  `run_docking` runs and selects in one call, so it still gives `models`.
-  Python split those two steps in version 3.0.0, and WebAssembly has not.
+- There are no `contacts` and `cluster_contacts` functions.
+- `select` has no file to read, so it takes the run file text. `source` is the
+  name to record for that text, and defaults to `run.cif`.
 
-The result of `run_docking` has `generationsRun`, `convergedEarly`, `output`
-and `models`. The models have the keys that the Python `select` gives.
+The result of `run_docking` has `generationsRun`, `convergedEarly` and
+`output`, the run file text. The result of `select` has `models` and `output`,
+the `models.cif` text. The models have the keys that the Python `select`
+gives, plus `ligandCif`.
 
 ## Website
 
@@ -809,9 +820,9 @@ npm run preview      # serve dist/ locally to check prod build
 | `website/src/components/sections/Gdock.tsx` | Tabs of the in-browser tool |
 | `website/src/components/sections/gdock/ScoreJob.tsx` | Score tab |
 | `website/src/components/sections/gdock/DockJob.tsx` | Dock tab, `.gdock` save/restore |
-| `website/src/components/sections/gdock/StructureUpload.tsx` | mmCIF upload card with the chain picker |
+| `website/src/components/sections/gdock/StructureUpload.tsx` | mmCIF upload card (`.cif` or `.cif.gz`) with the chain picker |
 | `website/src/hooks/useGdockWasm.ts` | Typed wrappers of the WASM functions; `runDocking()` starts the worker |
-| `website/src/docking.worker.ts` | Web Worker that calls WASM `run_docking` |
+| `website/src/docking.worker.ts` | Web Worker that calls WASM `run_docking` then `select` |
 | `website/src/components/MolstarViewer.tsx` | Mol* v5 viewer (all panels hidden) |
 | `website/src/components/DockResultCard.tsx` | Per-decoy card with 3D viewer |
 
@@ -821,7 +832,7 @@ The Dock tab saves a job as gzip-compressed JSON (`fflate.gzipSync`):
 
 ```text
 {
-  "version": 2,
+  "version": 3,
   "receptor": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "A" },
   "ligand": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "B" },
   "restraintPairs": [[933, 6], [936, 8]],
@@ -830,14 +841,15 @@ The Dock tab saves a job as gzip-compressed JSON (`fflate.gzipSync`):
     "convergedEarly": true,
     "executionTimeMs": 14300,
     "models": [...],
-    "output": "data_gdock ..."
+    "output": "data_gdock ...",
+    "modelsCif": "data_gdock ..."
   }
 }
 ```
 
 The filename is `gdock_<8hexchars>.gdock`. The hex characters are a djb2 hash
-of receptor + ligand + restraint pairs. Version 1 files had PDB input. The
-Dock tab does not load them.
+of receptor + ligand + restraint pairs. Version 1 files had PDB input, and
+version 2 files had the decoys in `output`. The Dock tab does not load them.
 
 ### Deployment
 

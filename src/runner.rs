@@ -1,13 +1,9 @@
 //! Top-level GA runner — the single source of truth for the evolution loop.
-use std::collections::{HashMap, HashSet};
 
 use rand::rngs::StdRng;
 
-use crate::clustering::{self, ClusteringConfig};
-use crate::constants::{
-    CONVERGENCE_THRESHOLD, CONVERGENCE_WINDOW, ENABLE_EARLY_STOPPING, NUM_OUTPUT_MODELS,
-};
-use crate::evaluator::{Evaluator, Metrics};
+use crate::constants::{CONVERGENCE_THRESHOLD, CONVERGENCE_WINDOW, ENABLE_EARLY_STOPPING};
+use crate::evaluator::Metrics;
 use crate::hall_of_fame::{HallOfFame, HallOfFameEntry};
 use crate::population::Population;
 use crate::structure::Molecule;
@@ -93,82 +89,6 @@ where
     }
 }
 
-/// Output of [`select_models`]: the HoF indices to use for each output set.
-pub struct SelectedModels {
-    /// `(hof_idx, cluster_size)` — cluster-centre models sorted by fitness (best first).
-    pub clustered: Vec<(usize, usize)>,
-    /// `hof_idx` — top entries sorted purely by fitness (best first).
-    pub ranked: Vec<usize>,
-}
-
-/// Select the output models from a Hall-of-Fame by FCC clustering.
-///
-/// Returns up to `NUM_OUTPUT_MODELS` cluster-centre entries (diverse poses) and
-/// `NUM_OUTPUT_MODELS` entries ranked purely by fitness. When there are fewer
-/// clusters than `NUM_OUTPUT_MODELS`, the gap is filled with the next-best
-/// unselected HoF entries.
-pub fn select_models(
-    hof_entries: &[HallOfFameEntry],
-    receptor: &Molecule,
-    ligand: &Molecule,
-) -> SelectedModels {
-    // FCC clustering. Keep only the contacts of each complex, not its atoms:
-    // a Hall of Fame has hundreds of entries.
-    let cluster_config = ClusteringConfig::default();
-    let contact_sets: Vec<_> = hof_entries
-        .iter()
-        .map(|e| {
-            let docked = ligand.docked(&e.genes);
-            clustering::contacts_between(receptor, &docked, cluster_config.contact_distance)
-        })
-        .collect();
-    let clusters = clustering::cluster_contact_sets(&contact_sets, &cluster_config);
-
-    // Pick cluster centres sorted by fitness.
-    let mut cluster_centers: Vec<(usize, f64, usize)> = clusters
-        .iter()
-        .map(|c| (c.center_idx, hof_entries[c.center_idx].fitness, c.size))
-        .collect();
-    cluster_centers.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-
-    let mut clustered: Vec<(usize, usize)> = cluster_centers
-        .iter()
-        .take(NUM_OUTPUT_MODELS)
-        .map(|(idx, _, size)| (*idx, *size))
-        .collect();
-
-    // Fill to NUM_OUTPUT_MODELS with the best unselected HoF entries.
-    let mut used: HashSet<usize> = clustered.iter().map(|(i, _)| *i).collect();
-    if clustered.len() < NUM_OUTPUT_MODELS {
-        let mut remaining: Vec<(usize, f64)> = hof_entries
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !used.contains(i))
-            .map(|(i, e)| (i, e.fitness))
-            .collect();
-        remaining.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        for (idx, _) in remaining.iter().take(NUM_OUTPUT_MODELS - clustered.len()) {
-            clustered.push((*idx, 1));
-            used.insert(*idx);
-        }
-    }
-
-    // Ranked purely by fitness.
-    let mut ranked_by_fitness: Vec<(usize, f64)> = hof_entries
-        .iter()
-        .enumerate()
-        .map(|(i, e)| (i, e.fitness))
-        .collect();
-    ranked_by_fitness.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-    let ranked: Vec<usize> = ranked_by_fitness
-        .iter()
-        .take(NUM_OUTPUT_MODELS)
-        .map(|(idx, _)| *idx)
-        .collect();
-
-    SelectedModels { clustered, ranked }
-}
-
 /// The cluster of a decoy that is a cluster centre.
 #[derive(Debug, Clone, Copy)]
 pub struct Cluster {
@@ -189,44 +109,6 @@ pub struct Decoy {
     pub cluster: Option<Cluster>,
     /// The DockQ metrics, if the run has a reference.
     pub metrics: Option<Metrics>,
-}
-
-/// Select the decoys from the Hall of Fame: the cluster centres and the best
-/// decoys by score. The decoys are in the sequence of their score.
-pub fn hof_decoys(
-    entries: &[HallOfFameEntry],
-    receptor: &Molecule,
-    ligand: &Molecule,
-    eval: Option<&Evaluator>,
-) -> Vec<Decoy> {
-    let selected = select_models(entries, receptor, ligand);
-    let clusters: HashMap<usize, Cluster> = selected
-        .clustered
-        .iter()
-        .enumerate()
-        .map(|(i, &(idx, size))| (idx, Cluster { rank: i + 1, size }))
-        .collect();
-
-    // A cluster centre can be far down the score order, so rank all entries.
-    let mut order: Vec<usize> = (0..entries.len()).collect();
-    order.sort_by(|&a, &b| entries[a].fitness.total_cmp(&entries[b].fitness));
-
-    order
-        .into_iter()
-        .enumerate()
-        .filter(|(_, idx)| clusters.contains_key(idx) || selected.ranked.contains(idx))
-        .map(|(rank, idx)| {
-            let entry = entries[idx].clone();
-            let ligand = ligand.docked(&entry.genes);
-            Decoy {
-                metrics: eval.map(|e| e.calc_metrics(&ligand)),
-                ligand,
-                score_rank: rank + 1,
-                cluster: clusters.get(&idx).copied(),
-                entry,
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]

@@ -386,8 +386,9 @@ mod tests {
 
     #[test]
     fn the_record_rebuilds_the_decoys_of_the_run() {
-        // The run file holds no decoy coordinates, so this test rebuilds the
-        // decoys of a live run from the file and compares them atom by atom.
+        // The run file holds no decoy coordinates. This test rebuilds the
+        // decoy of every Hall of Fame entry of a live run from the file, and
+        // compares each one against the live run atom by atom.
         let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
         let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
         let params = DockParams {
@@ -396,27 +397,27 @@ mod tests {
             ..DockParams::default()
         };
         let run = dock(receptor, ligand, &[(933, 6)], &params);
-        let decoys = run.decoys();
+        let entries = run.entries().to_vec();
         let text = run.to_cif(input("A"), input("B"), None);
         let record = read(&text, "run.cif").unwrap();
 
-        assert!(!decoys.is_empty());
-        for decoy in &decoys {
+        assert!(!entries.is_empty());
+        for entry in &entries {
             let found = record
                 .individuals
                 .iter()
                 .find(|i| {
-                    i.entry.generation == decoy.entry.generation
-                        && i.entry.individual == decoy.entry.individual
+                    i.entry.generation == entry.generation && i.entry.individual == entry.individual
                 })
-                .expect("each decoy has its individual in the file");
+                .expect("each entry has its individual in the file");
             // The file writes the genes with 8 decimals.
-            for (a, b) in found.entry.genes.iter().zip(&decoy.entry.genes) {
+            for (a, b) in found.entry.genes.iter().zip(&entry.genes) {
                 assert!((a - b).abs() < 1e-8, "{a} != {b}");
             }
+            let live = run.ligand().docked(&entry.genes);
             let rebuilt = record.docked(found);
-            assert_eq!(rebuilt.0.len(), decoy.ligand.0.len());
-            for (a, b) in rebuilt.0.iter().zip(&decoy.ligand.0) {
+            assert_eq!(rebuilt.0.len(), live.0.len());
+            for (a, b) in rebuilt.0.iter().zip(&live.0) {
                 assert!((a.x - b.x).abs() < 1e-3, "{} != {}", a.x, b.x);
                 assert!((a.y - b.y).abs() < 1e-3);
                 assert!((a.z - b.z).abs() < 1e-3);

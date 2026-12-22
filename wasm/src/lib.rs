@@ -5,8 +5,11 @@
 use gdock::api::{self, DockParams};
 use gdock::constants::{self, EnergyWeights};
 use gdock::input::Input;
+use gdock::output;
+use gdock::record;
 use gdock::restraints::{find_ambiguous_pairs, find_unambiguous_pairs, parse_tbl};
 use gdock::runner::Decoy;
+use gdock::select as selector;
 use gdock::structure::{combine_molecules, Molecule};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -97,7 +100,7 @@ pub fn score_structures(
 }
 
 /// One output decoy: model `model` in the `output` text. The fields are the
-/// fields of the Python `dock` models, plus `ligandCif` for the viewer.
+/// fields of the Python `select` models, plus `ligandCif` for the viewer.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ModelResult {
@@ -144,13 +147,14 @@ impl ModelResult {
 struct DockingOutput {
     generations_run: u32,
     converged_early: bool,
-    /// The cluster centres and the five best decoys, best score first.
-    models: Vec<ModelResult>,
     /// The run file text, as the CLI `run` writes it.
     output: String,
 }
 
 /// Run the genetic algorithm docking pipeline.
+///
+/// This is the `gdock run` command. It writes the trace of the run and
+/// selects no model: pass `output` to [`select`] to pick the models.
 ///
 /// Give a chain if the text has more than one. `restraint_pairs_json` is a
 /// JSON array of `[receptor_resseq, ligand_resseq]`. The `w_*` weights of the
@@ -197,27 +201,105 @@ pub fn run_docking(
     };
 
     let run = api::dock(receptor, ligand, &pairs, &params);
-    let decoys = run.decoys();
     // The browser gives text, not files, so the inputs have generic names.
     let input = |name: &str, chain: Option<String>| Input {
         path: name.to_string(),
         chain,
     };
-    let output = run.to_cif(
-        input("receptor", receptor_chain),
-        input("ligand", ligand_chain),
-        None,
-    );
 
     to_js(&DockingOutput {
         generations_run: run.generations_run as u32,
         converged_early: run.converged_early,
+        output: run.to_cif(
+            input("receptor", receptor_chain),
+            input("ligand", ligand_chain),
+            None,
+        ),
+    })
+}
+
+/// Result of [`select`].
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectionOutput {
+    /// The output decoys, best first.
+    models: Vec<ModelResult>,
+    /// The `models.cif` text, as the CLI `select` writes it.
+    output: String,
+}
+
+/// Pick the output models from the run file text that [`run_docking`] gives.
+///
+/// This is the `gdock select` command. The run file holds every individual of
+/// every generation, so a selection needs no new run: call it again with
+/// other criteria to get other models.
+///
+/// `criterion` is "rank" (the best unique decoys by one term, the default) or
+/// "cluster" (the centre of each FCC cluster). `ordered_by` is the term that
+/// "rank" sorts by. Every other option defaults to the value that the run
+/// file records, so a selection with no option repeats what the run would do.
+/// `source` is the name to record for the run file, because the browser gives
+/// text and has no file name to take.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn select(
+    run_cif: &str,
+    criterion: Option<String>,
+    top: Option<usize>,
+    ordered_by: Option<String>,
+    fcc_cutoff: Option<f64>,
+    contact_distance: Option<f64>,
+    min_cluster_size: Option<usize>,
+    pool: Option<usize>,
+    source: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let source = source.unwrap_or_else(|| "run.cif".to_string());
+    let name = |value: &str, names: &[&str], argument: &str| {
+        JsValue::from_str(&format!(
+            "{argument} must be one of {names:?}, got '{value}'"
+        ))
+    };
+
+    let criterion = criterion.unwrap_or_else(|| "rank".to_string());
+    let criterion = selector::Criterion::from_name(&criterion)
+        .ok_or_else(|| name(&criterion, &selector::Criterion::NAMES, "criterion"))?;
+    let ordered_by = ordered_by.unwrap_or_else(|| "score".to_string());
+    let term = selector::Term::from_name(&ordered_by)
+        .ok_or_else(|| name(&ordered_by, &selector::Term::NAMES, "orderedBy"))?;
+
+    let record = record::read(run_cif, &source).map_err(|e| JsValue::from_str(&e))?;
+
+    let mut selection = selector::Selection::of(&record, criterion);
+    selection.term = term;
+    if let Some(top) = top {
+        selection.top = top;
+    }
+    if let Some(cutoff) = fcc_cutoff {
+        selection.clustering.fcc_cutoff = cutoff;
+    }
+    if let Some(distance) = contact_distance {
+        selection.clustering.contact_distance = distance;
+    }
+    if let Some(size) = min_cluster_size {
+        selection.clustering.min_cluster_size = size;
+    }
+    if let Some(pool) = pool {
+        selection.pool = pool;
+    }
+
+    let decoys = selector::select(&record, &selection);
+    if decoys.is_empty() {
+        return Err(JsValue::from_str("the selection gives no decoy"));
+    }
+    let individuals = selector::individuals_of(&record, &decoys);
+
+    to_js(&SelectionOutput {
         models: decoys
             .iter()
             .enumerate()
-            .map(|(i, d)| ModelResult::new(i + 1, d, &run.receptor))
+            .map(|(i, d)| ModelResult::new(i + 1, d, &record.receptor))
             .collect(),
-        output,
+        output: output::to_models_cif(&record, &source, &selection, &decoys, &individuals),
     })
 }
 
@@ -367,19 +449,12 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
-    fn dock_returns_the_decoys_and_the_output() {
+    fn dock_gives_the_trace_and_selects_no_model() {
         let out = quick_dock("[]");
         assert!(out["generationsRun"].as_u64().unwrap() >= 1);
         assert!(out["convergedEarly"].is_boolean());
-        let models = out["models"].as_array().unwrap();
-        assert!(!models.is_empty());
-        assert_eq!(models[0]["model"], 1);
-        assert!(models[0]["clash"].is_number());
-        assert!(models.iter().any(|m| m["clusterRank"].is_number()));
-        let ligand = models[0]["ligandCif"].as_str().unwrap();
-        assert_eq!(list_chains(ligand).unwrap(), ["B"]);
-        let complex = models[0]["cif"].as_str().unwrap();
-        assert_eq!(list_chains(complex).unwrap(), ["A", "B"]);
+        // The run selects nothing: `select` picks the models.
+        assert!(out["models"].is_null());
         let output = out["output"].as_str().unwrap();
         assert!(output.starts_with("data_gdock"));
         assert!(output.contains("_gdock_individual."));
@@ -387,10 +462,71 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn dock_is_deterministic_for_a_seed() {
-        let a = quick_dock("[[933,6]]");
-        let b = quick_dock("[[933,6]]");
-        assert_eq!(a["models"][0]["score"], b["models"][0]["score"]);
-        assert_eq!(a["output"], b["output"]);
+        assert_eq!(
+            quick_dock("[[933,6]]")["output"],
+            quick_dock("[[933,6]]")["output"]
+        );
+    }
+
+    /// The models of a short run, by one criterion.
+    fn quick_select(criterion: Option<&str>, top: Option<usize>) -> serde_json::Value {
+        let run = quick_dock("[[933,6]]");
+        json(
+            select(
+                run["output"].as_str().unwrap(),
+                criterion.map(str::to_string),
+                top,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap(),
+        )
+    }
+
+    #[wasm_bindgen_test]
+    fn select_gives_the_decoys_and_the_models_file() {
+        let out = quick_select(None, Some(3));
+        let models = out["models"].as_array().unwrap();
+        assert_eq!(models.len(), 3);
+        assert_eq!(models[0]["model"], 1);
+        assert_eq!(models[0]["scoreRank"], 1);
+        assert!(models[0]["clash"].is_number());
+        // The rank criterion gives no cluster.
+        assert!(models.iter().all(|m| m["clusterRank"].is_null()));
+        // The viewer needs the ligand alone and the whole complex.
+        let ligand = models[0]["ligandCif"].as_str().unwrap();
+        assert_eq!(list_chains(ligand).unwrap(), ["B"]);
+        let complex = models[0]["cif"].as_str().unwrap();
+        assert_eq!(list_chains(complex).unwrap(), ["A", "B"]);
+        let output = out["output"].as_str().unwrap();
+        assert!(output.starts_with("data_gdock"));
+        assert!(output.contains("model selection"));
+    }
+
+    #[wasm_bindgen_test]
+    fn select_rejects_an_unknown_criterion_and_a_plain_file() {
+        let run = quick_dock("[]");
+        let text = run["output"].as_str().unwrap();
+        let call = |criterion: Option<&str>, ordered_by: Option<&str>, cif: &str| {
+            select(
+                cif,
+                criterion.map(str::to_string),
+                None,
+                ordered_by.map(str::to_string),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        assert!(call(Some("nope"), None, text).is_err());
+        assert!(call(None, Some("nope"), text).is_err());
+        assert!(call(None, None, complex()).is_err());
     }
 
     #[wasm_bindgen_test]
@@ -415,7 +551,7 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn dock_uses_the_energy_weights() {
-        let out = json(
+        let run = json(
             run_docking(
                 complex(),
                 complex(),
@@ -433,6 +569,20 @@ mod tests {
             )
             .unwrap(),
         );
+        let out = json(
+            select(
+                run["output"].as_str().unwrap(),
+                None,
+                Some(1),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap(),
+        );
         let p = &out["models"][0];
         let term = |name: &str| p[name].as_f64().unwrap();
         let expected = term("vdw")
@@ -440,7 +590,9 @@ mod tests {
             + 2.0 * term("desolv")
             + 0.1 * term("air")
             + 3.0 * term("clash");
-        assert!((term("score") - expected).abs() < 1e-6);
+        // The run file writes each score with 4 decimals, and `select` reads
+        // them back, so the sum of the rounded terms is not the rounded score.
+        assert!((term("score") - expected).abs() < 1e-3);
     }
 
     #[wasm_bindgen_test]
