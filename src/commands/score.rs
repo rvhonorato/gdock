@@ -31,8 +31,10 @@ pub fn score(
     // The AIR energy needs restraints, so api::score leaves it out.
     let air = match &restraint_pairs {
         Some(pairs) => {
-            let restraints = restraints::create_restraints_from_pairs(&receptor, &ligand, pairs);
-            fitness::air_energy(&restraints, &receptor, &ligand)
+            // The same restraints and the same term as the GA, so a score agrees with a run.
+            let restraints =
+                restraints::create_ambiguous_restraints_from_pairs(&receptor, &ligand, pairs);
+            fitness::air_energy_ambiguous(&restraints, &receptor, &ligand)
         }
         None => 0.0,
     };

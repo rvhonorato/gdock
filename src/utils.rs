@@ -13,14 +13,8 @@ pub fn generate_restraints(
     for atom1 in &molecule1.0 {
         for atom2 in &molecule2.0 {
             let dist = structure::distance(atom1, atom2);
-            // println!("Distance between {} and {} is {}", atom1.resnum, atom2.resnum, dist);
             if dist < 5.0 {
-                // let mut r = Restraint::new();
-                // r.resseq = atom1.resseq;
                 restraints_a.push(atom1.resseq);
-
-                // let mut r = Restraint::new();
-                // r.resseq = atom2.resseq;
                 restraints_b.push(atom2.resseq);
             }
         }
