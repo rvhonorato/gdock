@@ -49,8 +49,9 @@ impl Molecule {
     }
 
     /// Give a copy moved by the genes: rotate by `genes[0..3]` around the
-    /// center, then move by `genes[3..6]`. `output.cif` documents this order,
-    /// so a change here changes how the file rebuilds a decoy.
+    /// center, then move by `genes[3..6]`. The README documents this order,
+    /// and `select` rebuilds the decoys of a run file with it, so a change
+    /// here changes how an old run file reads.
     pub fn docked(&self, genes: &[f64]) -> Molecule {
         self.clone()
             .rotate(genes[0], genes[1], genes[2])
@@ -191,7 +192,7 @@ pub(crate) fn assign_parameters(atom: &mut Atom) {
 /// Read an mmCIF file into the memory. The reader decompresses a `.gz` file.
 /// This function is not available on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn read_mmcif(path: &str) -> Result<String, String> {
+pub fn read_mmcif(path: &str) -> Result<String, String> {
     let file = File::open(path).map_err(|e| format!("{path}: cannot open the file: {e}"))?;
     let mut reader: Box<dyn Read> = if path.ends_with(".gz") {
         Box::new(flate2::read::GzDecoder::new(file))

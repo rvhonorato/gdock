@@ -1,7 +1,11 @@
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::Path;
 
-use super::{read_evaluator, read_or_exit};
+use flate2::write::GzEncoder;
+use flate2::Compression;
+
+use super::{or_exit, read_evaluator, read_or_exit};
 use crate::api::{self, DockParams, DockRun};
 use crate::constants::EnergyWeights;
 use crate::evaluator::{self, Metrics};
@@ -19,6 +23,8 @@ pub struct RunConfig {
     pub weights: EnergyWeights,
     pub debug_mode: bool,
     pub output_dir: Option<String>,
+    /// Write the run file as plain text, not gzip.
+    pub plain: bool,
 }
 
 pub fn run(config: RunConfig) {
@@ -30,6 +36,7 @@ pub fn run(config: RunConfig) {
         weights,
         debug_mode,
         output_dir,
+        plain,
     } = config;
     const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -55,14 +62,7 @@ pub fn run(config: RunConfig) {
 
     let eval = reference.as_ref().map(read_evaluator);
 
-    let out_dir = match &output_dir {
-        Some(dir) => {
-            let path = PathBuf::from(dir);
-            fs::create_dir_all(&path).expect("Failed to create output directory");
-            path
-        }
-        None => PathBuf::from("."),
-    };
+    let out_dir = super::out_dir(output_dir.as_deref());
 
     let params = DockParams {
         weights,
@@ -77,19 +77,34 @@ pub fn run(config: RunConfig) {
         debug_mode,
     );
 
-    reporting::clustering(dock_run.entries().len());
-    let decoys = dock_run.decoys();
-    reporting::model_table(&decoys, !debug_mode);
+    // The run writes the trace of the run, not the decoys: `gdock select`
+    // picks the decoys from the file, with no new run.
+    let text = dock_run.to_cif(receptor_input, ligand_input, reference);
+    let path = out_dir.join(run_file_name(plain));
+    or_exit(write_run_file(&path, &text, plain));
 
-    let path = out_dir.join("output.cif");
-    fs::write(
-        &path,
-        dock_run.to_cif(receptor_input, ligand_input, reference, &decoys),
-    )
-    .expect("Failed to write output.cif");
-
-    reporting::summary(decoys.len(), dock_run.individuals().len(), &path);
+    reporting::summary(dock_run.individuals().len(), &path);
     reporting::done();
+}
+
+/// The name of the run file: the time in UTC, so a second run in the same
+/// directory writes its own file and the names sort by time.
+fn run_file_name(plain: bool) -> String {
+    let stamp = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ");
+    let suffix = if plain { "cif" } else { "cif.gz" };
+    format!("gdock_run_{stamp}.{suffix}")
+}
+
+fn write_run_file(path: &Path, text: &str, plain: bool) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("cannot write '{}': {e}", path.display());
+    if plain {
+        return fs::write(path, text).map_err(failed);
+    }
+    let file = fs::File::create(path).map_err(failed)?;
+    let mut writer = GzEncoder::new(file, Compression::default());
+    writer.write_all(text.as_bytes()).map_err(failed)?;
+    writer.finish().map_err(failed)?;
+    Ok(())
 }
 
 /// Run the docking with live progress.

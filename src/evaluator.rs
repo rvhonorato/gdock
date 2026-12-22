@@ -26,7 +26,7 @@ struct Contact {
     atom_j: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Metrics {
     pub rmsd: f64,
     pub irmsd: f64,

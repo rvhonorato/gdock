@@ -4,6 +4,7 @@ use gdock::constants::{
     DEFAULT_W_AIR, DEFAULT_W_CLASH, DEFAULT_W_DESOLV, DEFAULT_W_ELEC, DEFAULT_W_VDW,
 };
 use gdock::input;
+use gdock::select;
 
 use clap::Command;
 use std::fs::File;
@@ -147,7 +148,13 @@ fn main() {
                         .long("output-dir")
                         .short('o')
                         .value_name("DIR")
-                        .help("Directory for output.cif (default: current directory)"),
+                        .help("Directory for the run file (default: current directory)"),
+                )
+                .arg(
+                    clap::Arg::new("plain")
+                        .long("plain")
+                        .help("Write the run file as plain text, not gzip")
+                        .action(clap::ArgAction::SetTrue),
                 )
                 .arg(
                     clap::Arg::new("nproc")
@@ -158,6 +165,77 @@ fn main() {
                         .value_parser(clap::value_parser!(usize)),
                 )
                 .args(weight_args.clone()),
+        )
+        .subcommand(
+            Command::new("select")
+                .about("Select the output models from a run file")
+                .arg(
+                    clap::Arg::new("input")
+                        .value_name("RUN_FILE")
+                        .help("The output of a run, .cif or .cif.gz")
+                        .required(true),
+                )
+                .arg(
+                    clap::Arg::new("criterion")
+                        .long("criterion")
+                        .value_name("CRITERION")
+                        .help(
+                            "'rank': the best unique decoys by one term (default); \
+                             'cluster': the centre of each FCC cluster",
+                        )
+                        .value_parser(select::Criterion::NAMES)
+                        .default_value("rank"),
+                )
+                .arg(
+                    clap::Arg::new("top")
+                        .long("top")
+                        .value_name("N")
+                        .help("How many models to write (default: the value in the run file)")
+                        .value_parser(clap::value_parser!(usize)),
+                )
+                .arg(
+                    clap::Arg::new("ordered-by")
+                        .long("ordered-by")
+                        .value_name("TERM")
+                        .help("The term that 'rank' sorts by; lower is better")
+                        .value_parser(select::Term::NAMES)
+                        .default_value("score"),
+                )
+                .arg(
+                    clap::Arg::new("fcc-cutoff")
+                        .long("fcc-cutoff")
+                        .value_name("FRACTION")
+                        .help("Least fraction of common contacts of two cluster members")
+                        .value_parser(clap::value_parser!(f64)),
+                )
+                .arg(
+                    clap::Arg::new("contact-distance")
+                        .long("contact-distance")
+                        .value_name("ANGSTROMS")
+                        .help("Distance that makes two residues a contact")
+                        .value_parser(clap::value_parser!(f64)),
+                )
+                .arg(
+                    clap::Arg::new("min-cluster-size")
+                        .long("min-cluster-size")
+                        .value_name("N")
+                        .help("Least number of members of a cluster")
+                        .value_parser(clap::value_parser!(usize)),
+                )
+                .arg(
+                    clap::Arg::new("pool")
+                        .long("pool")
+                        .value_name("N")
+                        .help("How many of the best unique decoys 'cluster' clusters")
+                        .value_parser(clap::value_parser!(usize)),
+                )
+                .arg(
+                    clap::Arg::new("output-dir")
+                        .long("output-dir")
+                        .short('o')
+                        .value_name("DIR")
+                        .help("Directory for models.cif (default: current directory)"),
+                ),
         )
         .subcommand(
             Command::new("score")
@@ -283,6 +361,50 @@ fn main() {
                 weights,
                 debug_mode,
                 output_dir,
+                plain: sub_m.get_flag("plain"),
+            });
+        }
+        Some(("select", sub_m)) => {
+            let input = sub_m
+                .get_one::<String>("input")
+                .expect("clap requires this argument")
+                .clone();
+            let content = or_exit(gdock::structure::read_mmcif(&input));
+            let record = or_exit(gdock::record::read(&content, &input));
+
+            let name = |arg: &str| {
+                sub_m
+                    .get_one::<String>(arg)
+                    .expect("clap gives this argument a default")
+            };
+            let criterion = select::Criterion::from_name(name("criterion"))
+                .expect("clap allows only a known criterion");
+            // The run file gives the defaults, so a selection with no option
+            // repeats what the run itself would do.
+            let mut selection = select::Selection::of(&record, criterion);
+            if let Some(top) = sub_m.get_one::<usize>("top") {
+                selection.top = *top;
+            }
+            selection.term =
+                select::Term::from_name(name("ordered-by")).expect("clap allows only a known term");
+            if let Some(cutoff) = sub_m.get_one::<f64>("fcc-cutoff") {
+                selection.clustering.fcc_cutoff = *cutoff;
+            }
+            if let Some(distance) = sub_m.get_one::<f64>("contact-distance") {
+                selection.clustering.contact_distance = *distance;
+            }
+            if let Some(size) = sub_m.get_one::<usize>("min-cluster-size") {
+                selection.clustering.min_cluster_size = *size;
+            }
+            if let Some(pool) = sub_m.get_one::<usize>("pool") {
+                selection.pool = *pool;
+            }
+
+            commands::select::run(commands::select::SelectConfig {
+                input,
+                record,
+                selection,
+                output_dir: sub_m.get_one::<String>("output-dir").cloned(),
             });
         }
         Some(("score", sub_m)) => {

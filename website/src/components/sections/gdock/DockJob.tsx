@@ -2,10 +2,16 @@ import { useRef, useState } from "react";
 import { gzipSync, gunzipSync } from "fflate";
 import {
   runDocking,
+  selectModels,
   useChainCif,
   useResidues,
+  CRITERIA,
+  TERMS,
+  type Criterion,
   type DockingOutput,
+  type SelectionOptions,
   type Structure,
+  type Term,
 } from "../../../hooks/useGdockWasm";
 import { DockResultCard } from "../../DockResultCard";
 import { StructureUpload } from "./StructureUpload";
@@ -15,7 +21,19 @@ import { downloadText, readFileAsArrayBufferChunked } from "./utils";
 type DockState = 'idle' | 'running' | 'done' | 'error';
 
 /** The version of the saved .gdock files. Version 1 had PDB input. */
-const JOB_VERSION = 2;
+const JOB_VERSION = 3;
+
+/** The same default as `gdock select --top`. */
+const DEFAULT_TOP = 5;
+
+/** How many models a user can ask for. */
+const TOP_CHOICES = [1, 3, 5, 10, 20, 50];
+
+const selectClass = `rounded-lg border border-slate-300 dark:border-slate-600
+  bg-white dark:bg-slate-900/40 px-2 py-1 text-xs
+  text-slate-800 dark:text-slate-200
+  focus:outline-none focus:ring-2 focus:ring-accent-400
+  disabled:opacity-50 disabled:cursor-not-allowed`;
 
 export function DockJob() {
   const [receptor, setReceptor] = useState<Structure | null>(null);
@@ -34,6 +52,14 @@ export function DockJob() {
   const [elapsed, setElapsed] = useState(0);
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set([1]));
 
+  // The selection. A change to one of these picks the models again from the
+  // run file, with no new docking.
+  const [criterion, setCriterion] = useState<Criterion>('rank');
+  const [orderedBy, setOrderedBy] = useState<Term>('score');
+  const [top, setTop] = useState(DEFAULT_TOP);
+  const [selecting, setSelecting] = useState(false);
+  const [selectError, setSelectError] = useState<string | null>(null);
+
   const abortRef = useRef(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef(0);
@@ -41,6 +67,14 @@ export function DockJob() {
   function showError(message: string) {
     setError(message);
     setState('error');
+  }
+
+  /** Put the selection controls back, to the saved values or to the defaults. */
+  function resetSelection(saved?: SelectionOptions) {
+    setCriterion(saved?.criterion ?? 'rank');
+    setOrderedBy(saved?.orderedBy ?? 'score');
+    setTop(saved?.top ?? DEFAULT_TOP);
+    setSelectError(null);
   }
 
   function handleReset() {
@@ -53,12 +87,14 @@ export function DockJob() {
     setError(null);
     setState('idle');
     setExpandedRows(new Set([1]));
+    resetSelection();
     document.getElementById('gdock')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function handleSaveJob() {
     if (!result || !receptor || !ligand) return;
-    const payload = JSON.stringify({ version: JOB_VERSION, receptor, ligand, restraintPairs: pairs, result });
+    const selection = { criterion, orderedBy, top };
+    const payload = JSON.stringify({ version: JOB_VERSION, receptor, ligand, restraintPairs: pairs, selection, result });
     const compressed = gzipSync(new TextEncoder().encode(payload));
     const blob = new Blob([compressed.buffer as ArrayBuffer], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
@@ -78,8 +114,8 @@ export function DockJob() {
       const buffer = await readFileAsArrayBufferChunked(file);
       const decompressed = gunzipSync(new Uint8Array(buffer));
       const json = JSON.parse(new TextDecoder().decode(decompressed));
-      if (json.version === 1) {
-        showError('This .gdock file is from an older gdock version, with PDB input. Run the job again with mmCIF files.');
+      if (json.version === 1 || json.version === 2) {
+        showError('This .gdock file is from an older gdock version. Run the job again.');
         return;
       }
       if (json.version !== JOB_VERSION) {
@@ -91,6 +127,7 @@ export function DockJob() {
       setPairs(json.restraintPairs ?? []);
       setResult(json.result ?? null);
       setExpandedRows(new Set([1]));
+      resetSelection(json.selection);
       setState('done');
     } catch (e) {
       showError('Failed to load .gdock file: ' + String(e));
@@ -110,7 +147,9 @@ export function DockJob() {
     setError(null);
     setResult(null);
     try {
-      const output = await runDocking(receptor, ligand, pairs);
+      // The run selects with the controls as they stand, so the table and
+      // the controls agree.
+      const output = await runDocking(receptor, ligand, pairs, { criterion, orderedBy, top });
       if (!abortRef.current) {
         setResult(output);
         setState('done');
@@ -119,6 +158,30 @@ export function DockJob() {
       if (!abortRef.current) showError(String(e));
     } finally {
       if (intervalRef.current) clearInterval(intervalRef.current);
+    }
+  }
+
+  /**
+   * Pick the models again from the run file of the current result.
+   *
+   * `next` carries the control that changed, because its state is not set yet
+   * when the handler runs.
+   */
+  async function reselect(next: SelectionOptions) {
+    if (!result) return;
+    setSelecting(true);
+    setSelectError(null);
+    try {
+      const picked = await selectModels(result.output, {
+        criterion, orderedBy, top, ...next,
+      });
+      setResult({ ...result, ...picked });
+      setExpandedRows(new Set([1]));
+    } catch (e) {
+      // The run itself is still good, so keep the results on the page.
+      setSelectError(String(e));
+    } finally {
+      setSelecting(false);
     }
   }
 
@@ -342,7 +405,7 @@ export function DockJob() {
           {/* Download all + Save job */}
           <div className="flex justify-center gap-3 flex-wrap">
             <button
-              onClick={() => downloadText(result.output, 'output.cif')}
+              onClick={() => downloadText(result.modelsCif, 'models.cif')}
               className="flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-sm font-medium
               border border-emerald-500 dark:border-emerald-600
               text-emerald-600 dark:text-emerald-400
@@ -352,7 +415,21 @@ export function DockJob() {
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
               </svg>
-              Download output.cif
+              Download models.cif
+            </button>
+            <button
+              onClick={() => downloadText(result.output, 'run.cif')}
+              className="flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-sm font-medium
+              border border-slate-300 dark:border-slate-600
+              text-slate-600 dark:text-slate-300
+              hover:bg-slate-50 dark:hover:bg-slate-800/60
+              transition-colors mb-4"
+              title="Every individual of every generation, for `gdock select`"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              Download run.cif
             </button>
             <button
               onClick={handleSaveJob}
@@ -372,12 +449,69 @@ export function DockJob() {
             </button>
           </div>
 
+          {/* Selection controls */}
+          <div className="mb-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Select</span>
+            <select
+              aria-label="Selection criterion"
+              value={criterion}
+              disabled={selecting}
+              onChange={(e) => {
+                const value = e.target.value as Criterion;
+                setCriterion(value);
+                void reselect({ criterion: value });
+              }}
+              className={selectClass}
+            >
+              {CRITERIA.map((c) => (
+                <option key={c} value={c}>{c === 'rank' ? 'best by term' : 'cluster centres'}</option>
+              ))}
+            </select>
+            {criterion === 'rank' && (
+              <select
+                aria-label="Ordered by"
+                value={orderedBy}
+                disabled={selecting}
+                onChange={(e) => {
+                  const value = e.target.value as Term;
+                  setOrderedBy(value);
+                  void reselect({ orderedBy: value });
+                }}
+                className={selectClass}
+              >
+                {TERMS.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            )}
+            <select
+              aria-label="How many models"
+              value={top}
+              disabled={selecting}
+              onChange={(e) => {
+                const value = Number(e.target.value);
+                setTop(value);
+                void reselect({ top: value });
+              }}
+              className={selectClass}
+            >
+              {TOP_CHOICES.map((n) => <option key={n} value={n}>top {n}</option>)}
+            </select>
+            {selecting && (
+              <span className="text-xs text-slate-400 dark:text-slate-500">selecting…</span>
+            )}
+          </div>
+
+          {selectError && (
+            <p className="mb-3 text-center text-xs text-red-600 dark:text-red-400">{selectError}</p>
+          )}
+
           {/* Table info */}
           <div className="mb-3 text-xs text-slate-500 dark:text-slate-400 space-y-1.5 text-center">
             <p>
-              The decoys are the cluster centres and the five best decoys by
-              score, best score first. <span className="font-mono font-medium text-slate-700 dark:text-slate-200">output.cif</span> has
-              all of them, with every individual of every generation.
+              {criterion === 'cluster'
+                ? 'The decoys are the centre of each FCC cluster, largest cluster first.'
+                : `The decoys are the best ${top} by ${orderedBy}, best first.`}{' '}
+              A new selection needs no new run, because <span className="font-mono font-medium text-slate-700 dark:text-slate-200">run.cif</span> holds
+              every individual of every generation.
             </p>
             <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 mt-2 px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500">
               <span className="flex items-center gap-1.5">

@@ -1,11 +1,7 @@
 //! Tracks diverse high-quality solutions across evolution generations.
-use std::f64::consts::PI;
-
 use crate::chromosome::Chromosome;
-use crate::constants::{
-    HALL_OF_FAME_MAX_SIZE, HALL_OF_FAME_TOP_K, HOF_UNIQUENESS_ROTATION_THRESHOLD,
-    HOF_UNIQUENESS_TRANSLATION_THRESHOLD,
-};
+use crate::constants::{HALL_OF_FAME_MAX_SIZE, HALL_OF_FAME_TOP_K};
+use crate::similarity::{self, Thresholds};
 
 #[derive(Debug, Clone)]
 pub struct HallOfFameEntry {
@@ -47,10 +43,7 @@ pub struct HallOfFame {
 
 impl HallOfFame {
     pub fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            max_size: HALL_OF_FAME_MAX_SIZE,
-        }
+        Self::with_capacity(HALL_OF_FAME_MAX_SIZE)
     }
 
     pub fn with_capacity(max_size: usize) -> Self {
@@ -108,33 +101,15 @@ impl HallOfFame {
         true
     }
 
+    /// The niche of this entry, if another entry holds it. A selection
+    /// command uses the same thresholds, so it never gives two decoys that
+    /// the Hall of Fame would call the same.
     fn find_similar(&self, new_genes: &[f64; 6]) -> Option<usize> {
-        self.entries
-            .iter()
-            .position(|e| Self::genes_are_similar(new_genes, &e.genes))
-    }
-
-    fn genes_are_similar(a: &[f64; 6], b: &[f64; 6]) -> bool {
-        for i in 0..3 {
-            if Self::angular_difference(a[i], b[i]) > HOF_UNIQUENESS_ROTATION_THRESHOLD {
-                return false;
-            }
-        }
-        for i in 3..6 {
-            if (a[i] - b[i]).abs() > HOF_UNIQUENESS_TRANSLATION_THRESHOLD {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn angular_difference(a: f64, b: f64) -> f64 {
-        let diff = (a - b).abs();
-        if diff > PI {
-            2.0 * PI - diff
-        } else {
-            diff
-        }
+        similarity::find_similar(
+            new_genes,
+            self.entries.iter().map(|e| &e.genes),
+            &Thresholds::default(),
+        )
     }
 
     fn prune(&mut self) {
@@ -271,22 +246,5 @@ mod tests {
         let entries = hof.entries();
         assert!(entries[0].fitness <= entries[1].fitness);
         assert!(entries[1].fitness <= entries[2].fitness);
-    }
-
-    #[test]
-    fn test_angular_difference_same() {
-        assert!((HallOfFame::angular_difference(0.0, 0.0) - 0.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_angular_difference_wrap_around() {
-        let diff = HallOfFame::angular_difference(0.0, 2.0 * PI - 0.1);
-        assert!(diff < 0.2, "Should handle wrap-around");
-    }
-
-    #[test]
-    fn test_angular_difference_opposite() {
-        let diff = HallOfFame::angular_difference(0.0, PI);
-        assert!((diff - PI).abs() < 0.001);
     }
 }

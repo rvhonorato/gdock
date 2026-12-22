@@ -95,19 +95,35 @@ pub fn contacts_between(
     ligand: &Molecule,
     contact_distance: f64,
 ) -> HashSet<String> {
-    let receptor_residues = residue_coords(receptor);
-    let ligand_residues = residue_coords(ligand);
+    Receptor::of(receptor).contacts_with(ligand, contact_distance)
+}
 
-    let mut contacts = HashSet::new();
-    for ((rec_chain, rec_res), rec_atoms) in &receptor_residues {
-        for ((lig_chain, lig_res), lig_atoms) in &ligand_residues {
-            if residues_touch(rec_atoms, lig_atoms, contact_distance) {
-                contacts.insert(format!("{rec_chain} {rec_res} {lig_chain} {lig_res}"));
-            }
-        }
+/// The residues of a receptor, ready for many contact tests. Build it one
+/// time when the same receptor meets a whole pool of ligands: grouping the
+/// atoms of a receptor by residue costs as much as one contact test.
+pub struct Receptor<'a>(ResidueCoordMap<'a>);
+
+impl<'a> Receptor<'a> {
+    pub fn of(receptor: &'a Molecule) -> Self {
+        Self(residue_coords(receptor))
     }
 
-    contacts
+    /// The contacts of this receptor with one ligand, as
+    /// [`contacts_between`] gives them.
+    pub fn contacts_with(&self, ligand: &Molecule, contact_distance: f64) -> HashSet<String> {
+        let ligand_residues = residue_coords(ligand);
+
+        let mut contacts = HashSet::new();
+        for ((rec_chain, rec_res), rec_atoms) in &self.0 {
+            for ((lig_chain, lig_res), lig_atoms) in &ligand_residues {
+                if residues_touch(rec_atoms, lig_atoms, contact_distance) {
+                    contacts.insert(format!("{rec_chain} {rec_res} {lig_chain} {lig_res}"));
+                }
+            }
+        }
+
+        contacts
+    }
 }
 
 /// Calculate inter-chain contacts for a structure.

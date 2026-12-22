@@ -8,8 +8,11 @@ use gdock::api::{self, DockParams};
 use gdock::clustering::{self, ClusteringConfig};
 use gdock::constants::{self, EnergyWeights};
 use gdock::input::Input;
+use gdock::output;
+use gdock::record;
 use gdock::restraints::{find_ambiguous_pairs, find_unambiguous_pairs, parse_tbl};
 use gdock::runner::Decoy;
+use gdock::select as selector;
 use gdock::structure::{combine_molecules, Molecule};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -73,7 +76,7 @@ fn score(
     Ok(dict.into())
 }
 
-/// One output decoy: model `model` in the `output` text.
+/// One output decoy of a selection: model `model` in its `models.cif`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Model {
@@ -113,17 +116,19 @@ impl Model {
     }
 }
 
-/// Result of [`dock`].
+/// Result of [`run`].
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DockResult {
+struct RunResult {
     generations_run: u64,
     converged_early: bool,
-    models: Vec<Model>,
     output: String,
 }
 
 /// Run the genetic algorithm docking pipeline.
+///
+/// This is the `gdock run` command. It writes the trace of the run and
+/// selects no model: pass `output` to [`select`] to pick the models.
 ///
 /// Args:
 ///     receptor_cif: mmCIF text of the receptor
@@ -146,19 +151,15 @@ struct DockResult {
 ///     dict with keys:
 ///         - generationsRun: number of generations executed
 ///         - convergedEarly: true if the GA stopped before max_generations
-///         - models: the output decoys (the cluster centres and the five best
-///           by score), best score first
-///         - output: the `output.cif` text, as the CLI `run` writes it
+///         - output: the run file text, as the CLI `run` writes it
 ///
-///     Each model has model (its model number in `output`), scoreRank,
-///     clusterRank and clusterSize (None if it is not a cluster centre),
-///     generation and individual (its row in `_gdock_individual`), score,
-///     vdw, elec, desolv, air, clash, and cif (the mmCIF text of the
-///     receptor and the docked ligand).
+///     The run file holds every individual of every generation and the two
+///     input models, so `select` rebuilds any decoy of the run from it, with
+///     no new run and no input file.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, restraints=None, max_generations=None, population_size=None, ncores=None, seed=None, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_air=constants::DEFAULT_W_AIR, w_clash=constants::DEFAULT_W_CLASH))]
-fn dock(
+fn run(
     py: Python<'_>,
     receptor_cif: &str,
     ligand_cif: &str,
@@ -209,31 +210,128 @@ fn dock(
     let result = py.detach(|| {
         pool.install(|| {
             let run = api::dock(receptor, ligand, &pairs, &params);
-            let decoys = run.decoys();
             // Python gives text, not files, so the inputs have generic names.
             let input = |name: &str, chain: Option<&str>| Input {
                 path: name.to_string(),
                 chain: chain.map(str::to_string),
             };
-            let output = run.to_cif(
-                input("receptor", receptor_chain),
-                input("ligand", ligand_chain),
-                None,
-                &decoys,
-            );
-            DockResult {
+            RunResult {
                 generations_run: run.generations_run,
                 converged_early: run.converged_early,
-                models: decoys
-                    .iter()
-                    .enumerate()
-                    .map(|(i, d)| Model::new(i + 1, d, &run.receptor))
-                    .collect(),
-                output,
+                output: run.to_cif(
+                    input("receptor", receptor_chain),
+                    input("ligand", ligand_chain),
+                    None,
+                ),
             }
         })
     });
 
+    Ok(to_py(py, &result)?.extract(py)?)
+}
+
+/// Result of [`select`].
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectResult {
+    models: Vec<Model>,
+    output: String,
+}
+
+/// Pick the output models from the run file text that `dock` returns.
+///
+/// This is the `gdock select` command. The run file holds every individual
+/// of every generation and the two input models, so a selection needs no
+/// new run: call it again with other criteria to get other models.
+///
+/// Args:
+///     run_cif: the run file text, the `output` value of `dock`
+///     criterion: "rank" for the best unique decoys by one term (default),
+///                or "cluster" for the centre of each FCC cluster
+///     top: how many models to give (default: the value in the run file)
+///     ordered_by: the term that "rank" sorts by, lower is better; one of
+///                 score, vdw, elec, desolv, air, clash (default: score)
+///     fcc_cutoff: least fraction of common contacts of two cluster members
+///                 (default: the value in the run file)
+///     contact_distance: distance in Å that makes two residues a contact
+///                 (default: the value in the run file)
+///     min_cluster_size: least number of members of a cluster
+///                 (default: the value in the run file)
+///     pool: how many of the best unique decoys "cluster" clusters
+///                 (default: the Hall of Fame size of the run)
+///     source: the name to record for the run file in `_ma_data`
+///
+/// Returns:
+///     dict with keys:
+///         - models: the output decoys, best first, as `dock` gives them
+///         - output: the `models.cif` text, as the CLI `select` writes it
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (run_cif, criterion="rank", top=None, ordered_by="score", fcc_cutoff=None, contact_distance=None, min_cluster_size=None, pool=None, source="run.cif"))]
+fn select(
+    py: Python<'_>,
+    run_cif: &str,
+    criterion: &str,
+    top: Option<usize>,
+    ordered_by: &str,
+    fcc_cutoff: Option<f64>,
+    contact_distance: Option<f64>,
+    min_cluster_size: Option<usize>,
+    pool: Option<usize>,
+    source: &str,
+) -> PyResult<Py<PyDict>> {
+    let criterion = selector::Criterion::from_name(criterion).ok_or_else(|| {
+        PyValueError::new_err(format!(
+            "criterion must be one of {:?}, got '{criterion}'",
+            selector::Criterion::NAMES
+        ))
+    })?;
+    let term = selector::Term::from_name(ordered_by).ok_or_else(|| {
+        PyValueError::new_err(format!(
+            "ordered_by must be one of {:?}, got '{ordered_by}'",
+            selector::Term::NAMES
+        ))
+    })?;
+
+    let result = py.detach(|| -> Result<SelectResult, String> {
+        let record = record::read(run_cif, source)?;
+
+        // The run file gives the defaults, so a selection with no argument
+        // repeats what the run itself would do.
+        let mut selection = selector::Selection::of(&record, criterion);
+        selection.term = term;
+        if let Some(top) = top {
+            selection.top = top;
+        }
+        if let Some(cutoff) = fcc_cutoff {
+            selection.clustering.fcc_cutoff = cutoff;
+        }
+        if let Some(distance) = contact_distance {
+            selection.clustering.contact_distance = distance;
+        }
+        if let Some(size) = min_cluster_size {
+            selection.clustering.min_cluster_size = size;
+        }
+        if let Some(pool) = pool {
+            selection.pool = pool;
+        }
+
+        let decoys = selector::select(&record, &selection);
+        if decoys.is_empty() {
+            return Err("the selection gives no decoy".to_string());
+        }
+        let individuals = selector::individuals_of(&record, &decoys);
+        Ok(SelectResult {
+            models: decoys
+                .iter()
+                .enumerate()
+                .map(|(i, d)| Model::new(i + 1, d, &record.receptor))
+                .collect(),
+            output: output::to_models_cif(&record, source, &selection, &decoys, &individuals),
+        })
+    });
+
+    let result = result.map_err(PyValueError::new_err)?;
     Ok(to_py(py, &result)?.extract(py)?)
 }
 
@@ -358,7 +456,8 @@ fn cluster_contacts(
 #[pymodule]
 fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(score, m)?)?;
-    m.add_function(wrap_pyfunction!(dock, m)?)?;
+    m.add_function(wrap_pyfunction!(run, m)?)?;
+    m.add_function(wrap_pyfunction!(select, m)?)?;
     m.add_function(wrap_pyfunction!(generate_restraints, m)?)?;
     m.add_function(wrap_pyfunction!(tbl_to_pairs, m)?)?;
     m.add_function(wrap_pyfunction!(contacts, m)?)?;
@@ -414,27 +513,43 @@ ATOM 4 C CA ALA B 2 13.800 0.000 0.000
         });
     }
 
+    /// A short run of the toy complex.
+    fn short_run(py: Python<'_>, generations: u64, population: u64) -> Py<PyDict> {
+        run(
+            py,
+            COMPLEX_CIF,
+            COMPLEX_CIF,
+            Some("A"),
+            Some("B"),
+            None,
+            Some(generations),
+            Some(population),
+            None,
+            Some(1),
+            constants::DEFAULT_W_VDW,
+            constants::DEFAULT_W_ELEC,
+            constants::DEFAULT_W_DESOLV,
+            constants::DEFAULT_W_AIR,
+            constants::DEFAULT_W_CLASH,
+        )
+        .unwrap()
+    }
+
+    /// The text of one item of a result dict.
+    fn text_of(py: Python<'_>, result: &Py<PyDict>, key: &str) -> String {
+        result
+            .bind(py)
+            .get_item(key)
+            .unwrap()
+            .unwrap()
+            .extract()
+            .unwrap()
+    }
+
     #[test]
-    fn test_dock_runs_a_few_generations() {
+    fn test_run_gives_the_trace_and_selects_no_model() {
         Python::attach(|py| {
-            let result = dock(
-                py,
-                COMPLEX_CIF,
-                COMPLEX_CIF,
-                Some("A"),
-                Some("B"),
-                None,
-                Some(2),
-                None,
-                None,
-                Some(1),
-                constants::DEFAULT_W_VDW,
-                constants::DEFAULT_W_ELEC,
-                constants::DEFAULT_W_DESOLV,
-                constants::DEFAULT_W_AIR,
-                constants::DEFAULT_W_CLASH,
-            )
-            .unwrap();
+            let result = short_run(py, 2, 10);
             let dict = result.bind(py);
             let generations_run: u64 = dict
                 .get_item("generationsRun")
@@ -443,11 +558,81 @@ ATOM 4 C CA ALA B 2 13.800 0.000 0.000
                 .extract()
                 .unwrap();
             assert!(generations_run >= 1);
+            assert!(text_of(py, &result, "output").starts_with("data_gdock"));
+            // The run selects nothing, so the result has no model.
+            assert!(dict.get_item("models").unwrap().is_none());
+        });
+    }
+
+    /// The run file of a short run, as `run` gives it.
+    fn run_file(py: Python<'_>) -> String {
+        text_of(py, &short_run(py, 3, 20), "output")
+    }
+
+    #[test]
+    fn test_select_picks_models_from_a_run_file() {
+        Python::attach(|py| {
+            let run_cif = run_file(py);
+            let result = select(
+                py,
+                &run_cif,
+                "rank",
+                Some(2),
+                "score",
+                None,
+                None,
+                None,
+                None,
+                "run.cif",
+            )
+            .unwrap();
+            let dict = result.bind(py);
+
             let models = dict.get_item("models").unwrap().unwrap();
             let models = models.cast::<PyList>().unwrap();
-            assert!(models.len() > 0);
+            assert_eq!(models.len(), 2);
             let output: String = dict.get_item("output").unwrap().unwrap().extract().unwrap();
             assert!(output.starts_with("data_gdock"));
+            // A `models.cif` states the step that picked its decoys.
+            assert!(output.contains("model selection"), "{output}");
+        });
+    }
+
+    #[test]
+    fn test_select_rejects_an_unknown_criterion() {
+        Python::attach(|py| {
+            let run_cif = run_file(py);
+            let error = select(
+                py, &run_cif, "nope", None, "score", None, None, None, None, "run.cif",
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("criterion"), "{error}");
+
+            let error = select(
+                py, &run_cif, "rank", None, "nope", None, None, None, None, "run.cif",
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("ordered_by"), "{error}");
+        });
+    }
+
+    #[test]
+    fn test_select_rejects_a_file_that_is_not_a_run_file() {
+        Python::attach(|py| {
+            let error = select(
+                py,
+                COMPLEX_CIF,
+                "rank",
+                None,
+                "score",
+                None,
+                None,
+                None,
+                None,
+                "plain.cif",
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("plain.cif"), "{error}");
         });
     }
 }

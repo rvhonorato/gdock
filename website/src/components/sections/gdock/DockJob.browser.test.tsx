@@ -99,7 +99,10 @@ describe('DockJob (real WASM)', () => {
     // Stats panel
     expect(within(container).getByText('generations')).toBeInTheDocument();
     expect(within(container).getByText('total runtime')).toBeInTheDocument();
-    expect(within(container).getByRole('button', { name: /download output\.cif/i })).toBeInTheDocument();
+    // The run writes the trace, and the selection writes the models, so both
+    // files are offered.
+    expect(within(container).getByRole('button', { name: /download models\.cif/i })).toBeInTheDocument();
+    expect(within(container).getByRole('button', { name: /download run\.cif/i })).toBeInTheDocument();
 
     expect(within(container).getByText('decoy 1')).toBeInTheDocument();
 
@@ -111,9 +114,26 @@ describe('DockJob (real WASM)', () => {
     cells.forEach(cell => {
       expect(isFinite(parseFloat(cell.textContent ?? ''))).toBe(true);
     });
-    // At least one decoy is a cluster centre, so not every row has '—'.
+    // The selection uses the 'rank' criterion, so no decoy is a cluster
+    // centre and every row shows '—' in the cluster column.
     const rows = within(container).getAllByText(/^decoy \d+$/).length;
     const dashes = within(container).queryAllByText('—').length;
-    expect(dashes).toBeLessThan(rows);
+    expect(dashes).toBeGreaterThanOrEqual(rows);
+
+    // A new criterion picks the models again from the run file. This needs no
+    // new docking, so it is fast.
+    await user.selectOptions(within(container).getByLabelText('Selection criterion'), 'cluster');
+    await waitFor(() => {
+      const clusters = within(container).getAllByText(/^decoy \d+$/).length;
+      expect(clusters).toBeGreaterThan(0);
+      // Every decoy is now a cluster centre, so the cluster column has sizes.
+      expect(within(container).queryAllByText('—').length).toBe(0);
+    }, { timeout: 30_000 });
+
+    // 'top' limits how many models the selection gives.
+    await user.selectOptions(within(container).getByLabelText('How many models'), '1');
+    await waitFor(() => {
+      expect(within(container).getAllByText(/^decoy \d+$/)).toHaveLength(1);
+    }, { timeout: 30_000 });
   }, 250_000);
 });

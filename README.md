@@ -53,8 +53,9 @@ docking jobs without installing anything locally.
 - **Quality metrics**: Optional DockQ calculation when reference structure is
   provided
 - **Clustering**: FCC-based clustering to group similar solutions
-- **One output file**: Every run writes a single [`output.cif`](#output). It
-  has the full trace of the run, and enough data to rebuild any decoy
+- **Select after the run**: A run writes [one file](#output) with the full
+  trace. `gdock select` writes the models from it, by rank or by cluster, as
+  often as you want and with no new run
 - **Bindings**: Use gdock from [Python](#python) (`pip install gdock`) or in the browser
   ([WebAssembly](#webassembly))
 
@@ -87,12 +88,20 @@ gdock run \
   --restraints 933:6,936:8,940:42,941:44,946:45,950:46
 ```
 
-The run writes one file, `output.cif`. Most docking runs complete in ~15
-seconds on standard hardware.
+The run writes one file, `gdock_run_<timestamp>.cif.gz`. It holds the trace
+of the run, not the models. Write the models from it:
+
+```bash
+gdock select gdock_run_20261222T134334Z.cif.gz
+```
+
+Most docking runs complete in ~15 seconds on standard hardware. A selection
+takes under a second, so you can try other criteria on the same run.
 
 ## Usage
 
-`gdock` has three subcommands: `run`, `score`, and `restraints`.
+`gdock` has four subcommands: `run`, `select`, `score`, and `restraints`.
+A docking is two steps: `run` searches, and `select` writes the models.
 
 ### Docking (`run`)
 
@@ -117,6 +126,51 @@ gdock run \
 ```
 
 See the [Command reference](#command-reference) for all options.
+
+### Select the models (`select`)
+
+A run writes its trace, not its models. `select` reads a run file and writes
+`models.cif`:
+
+```bash
+gdock select gdock_run_20261222T134334Z.cif.gz
+```
+
+The run file holds every individual of every generation, so a selection
+needs no new run, and no input file. There are two criteria:
+
+- `--criterion rank` (default): the best unique decoys by one term.
+  `--ordered-by` picks the term: `score` (default), `vdw`, `elec`, `desolv`,
+  `air` or `clash`. Lower is better.
+- `--criterion cluster`: FCC clustering, and the centre of each cluster.
+  `--pool` sets how many of the best unique decoys to cluster.
+
+`--top N` sets how many models to write. Each criterion starts from the
+settings that the run file records, so a selection with no option uses the
+settings of the run that made the file. Each option overrides one value:
+
+```bash
+# The 20 best decoys by score
+gdock select run.cif.gz --top 20
+
+# The 20 best by van der Waals energy
+gdock select run.cif.gz --top 20 --ordered-by vdw
+
+# The centre of each cluster, with a looser cutoff
+gdock select run.cif.gz --criterion cluster --fcc-cutoff 0.4
+
+# Every unique decoy of the run, best first
+gdock select run.cif.gz --top 100000
+```
+
+Both criteria drop a decoy that is almost the same as one already selected.
+The rule is the one that the run uses inside its Hall of Fame: two decoys are
+the same if their rotations are within 0.2 radian and their translations
+within 2 Angstrom. So a selection never gives two decoys that the run itself
+would call one.
+
+`models.cif` records the criteria of the selection, and names the run file
+that it came from. See [Output](#output).
 
 ### Scoring (`score`)
 
@@ -158,6 +212,7 @@ Usage: gdock <COMMAND>
 
 Commands:
   run         Run the genetic algorithm docking
+  select      Select the output models from a run file
   score       Score structures without running the GA
   restraints  Generate restraints from interface contacts in a reference complex
   help        Print this message or the help of the given subcommand(s)
@@ -185,7 +240,9 @@ Options:
       --debug
           Debug mode: use DockQ as fitness (requires --reference)
   -o, --output-dir <DIR>
-          Directory for output.cif (default: current directory)
+          Directory for the run file (default: current directory)
+      --plain
+          Write the run file as plain text, not gzip
   -n, --nproc <NUM>
           Number of processors to use (default: total - 2)
       --w_vdw <WEIGHT>
@@ -200,6 +257,27 @@ Options:
           Weight for the clash-count penalty term (0 to disable)
   -h, --help
           Print help
+```
+
+```
+$ gdock select -h
+Select the output models from a run file
+
+Usage: gdock select [OPTIONS] <RUN_FILE>
+
+Arguments:
+  <RUN_FILE>  The output of a run, .cif or .cif.gz
+
+Options:
+      --criterion <CRITERION>         'rank': the best unique decoys by one term (default); 'cluster': the centre of each FCC cluster [default: rank] [possible values: rank, cluster]
+      --top <N>                       How many models to write (default: the value in the run file)
+      --ordered-by <TERM>             The term that 'rank' sorts by; lower is better [default: score] [possible values: score, vdw, elec, desolv, air, clash]
+      --fcc-cutoff <FRACTION>         Least fraction of common contacts of two cluster members
+      --contact-distance <ANGSTROMS>  Distance that makes two residues a contact
+      --min-cluster-size <N>          Least number of members of a cluster
+      --pool <N>                      How many of the best unique decoys 'cluster' clusters
+  -o, --output-dir <DIR>              Directory for models.cif (default: current directory)
+  -h, --help                          Print help
 ```
 
 ```
@@ -296,40 +374,76 @@ statement. gdock keeps only the pairs in which the two residues are active.
 
 ## Output
 
-A run writes one file, `output.cif`. It is an mmCIF file with the structures
-of the output decoys and with the full trace of the run. Molecular viewers
-such as [PyMOL](https://pymol.org/) or
-[ChimeraX](https://www.cgl.ucsf.edu/chimerax/) read the structures.
+A docking writes two files. `run` writes the run file, and each `select`
+writes a `models.cif`:
 
-The file has these categories:
+| File | Written by | Holds |
+|---|---|---|
+| `gdock_run_<timestamp>.cif.gz` | `run` | The trace of the run: the settings, every individual of every generation, and the two input models |
+| `models.cif` | `select` | The models of one selection, and the criteria that chose them |
+
+Both are mmCIF files. Molecular viewers such as [PyMOL](https://pymol.org/)
+or [ChimeraX](https://www.cgl.ucsf.edu/chimerax/) read the structures of
+either. The timestamp of the run file is the UTC time of the run, in ISO 8601
+basic format, so two runs in one directory do not overwrite each other, and
+the names sort by time. `--plain` writes `.cif` in place of `.cif.gz`.
+
+### The run file
+
+The run file has no decoy. It has the two models that rebuild one: the
+receptor, and the ligand at its start position. With the six genes of an
+individual, those two models give the coordinates of any decoy of the run.
+See [Rebuild any decoy](#rebuild-any-decoy).
 
 | Category | Rows | Contents |
 |---|---|---|
 | `_entry` | 1 | The name of the data block |
 | `_audit_conform` | 1 | The dictionary that the file follows: ModelCIF (`mmcif_ma.dic`) v1.4.9 |
 | `_software` | 1 | The name and the version of gdock |
-| `_ma_software_group`, `_ma_software_parameter` | 1, 8 | The settings of the run: seed, population size, generations and weights |
-| `_ma_data` | one per dataset | The receptor, the ligand, the restraints, the reference and the decoys |
-| `_ma_protocol_step` | 2 | The docking step and the selection step |
+| `_ma_software_group`, `_ma_software_parameter` | 1, 18 | The settings of the run |
+| `_ma_data` | one per dataset | The receptor, the ligand, the restraints and the reference |
+| `_ma_protocol_step` | 1 | The docking step |
 | `_gdock_run` | 1 | `restraint_pairs`, `generations_run`, `converged_early` and `debug` |
-| `_ma_model_list` | one per decoy | The models in `atom_site` |
-| `_ma_model_group`, `_ma_model_group_link`, `_ma_model_representative` | one per cluster | The clusters: rank, size, and the model that is the cluster centre |
-| `atom_site` | one model per decoy | The receptor and the docked ligand of each output decoy |
+| `_ma_model_list`, `_gdock_model` | 2 | The two input models |
+| `atom_site` | 2 | Model 1 is the receptor, model 2 is the ligand at its start position |
 | `_atom_type`, `_chem_comp`, `_entity`, `_struct_asym` | one per element, residue name, chain | The categories that `atom_site` points to |
-| `_ma_qa_metric`, `_ma_qa_metric_global` | one per metric, one per decoy and metric | The score, the energy terms and, with `--reference`, DockQ, iRMSD, L-RMSD and Fnat of each decoy |
-| `_gdock_model` | one per decoy | `model_num`, `score_rank` (in the whole Hall of Fame), and the link to `_gdock_individual` |
 | `_gdock_individual` | every individual of every generation | `generation`, `individual`, the six genes, the score, the energy terms, and the DockQ metrics |
 
-The output decoys are the cluster centres plus the five best decoys by score.
-Cluster `n` is `_ma_model_group` row `n`. Its `details` give its size, and
-`_ma_model_representative` names its centre. Model `n` in `atom_site` is row
-`n` of `_gdock_model`. Each model row links to
-its individual with `generation` and `individual`. The scores and the genes
-are only in `_gdock_individual`, so you read a model's score from the
-individual that has the same `generation` and `individual`.
+`_ma_software_parameter` holds all 18 settings of the run, not only the ones
+that a flag sets: the seed, the population size, the generations, the five
+weights, the convergence window, the two Hall of Fame sizes, the two
+uniqueness thresholds, the four clustering values, and the number of output
+models. `select` reads them from the file, not from its own build, so a
+selection uses the settings of the run that made the file even when another
+version of gdock makes the selection.
 
-The file follows [ModelCIF](https://mmcif.wwpdb.org/dictionaries/mmcif_ma.dic/),
-the PDBx/mmCIF extension for computed models. The `_gdock_*` categories are
+### `models.cif`
+
+Each `select` writes one `models.cif`. Its models are the decoys of the
+selection, numbered from 1, and each is a complex of the receptor and the
+docked ligand. It has the categories of the run file, with these differences:
+
+| Category | Rows | Contents |
+|---|---|---|
+| `_ma_software_group`, `_ma_software_parameter` | 2, 18 and one per criterion value | Group 1 is the settings of the run, and group 2 is the criteria of the selection |
+| `_ma_protocol_step` | 2 | The docking step, and the selection step. The `details` of step 2 state the criteria in words |
+| `_ma_data` | one per dataset | The decoys, and the run file that they come from |
+| `_ma_model_group`, `_ma_model_group_link`, `_ma_model_representative` | one per cluster | With `--criterion cluster`: the clusters, with their rank and size, and the model that is the cluster centre |
+| `_ma_qa_metric`, `_ma_qa_metric_global` | one per metric, one per model and metric | The score, the energy terms and, if the run had a `--reference`, DockQ, iRMSD, L-RMSD and Fnat of each model |
+| `_gdock_model` | one per model | `model_num`, `score_rank` (the place of the decoy among all individuals of the run), and the link to `_gdock_individual` |
+| `_gdock_individual` | one per model | The row of the individual of each model, copied from the run file |
+
+Model `n` in `atom_site` is row `n` of `_gdock_model` and of
+`_ma_model_list`. Each `_gdock_model` row links to its individual with
+`generation` and `individual`. The scores and the genes are only in
+`_gdock_individual`, so you read a model's score from the individual that has
+the same `generation` and `individual`.
+
+### Notes on the format
+
+Both files follow
+[ModelCIF](https://mmcif.wwpdb.org/dictionaries/mmcif_ma.dic/), the
+PDBx/mmCIF extension for computed models. The `_gdock_*` categories are
 gdock's own. No mmCIF dictionary defines them, so a validator reports their
 tags as unknown. The scores in `_ma_qa_metric_global` are copies of the values
 in `_gdock_individual`, so that ModelCIF readers find them. In `atom_site`,
@@ -341,15 +455,17 @@ known, for example DockQ in a run without `--reference`.
 
 ### Rebuild any decoy
 
-The six genes of a row rebuild its decoy from the input files. The steps, in
-this order:
+The six genes of a `_gdock_individual` row rebuild its decoy from the two
+input models of the run file. The steps, in this order:
 
-1. Put the centre of the ligand on the centre of the receptor.
+1. Put the centre of the ligand on the centre of the receptor. Model 2 of the
+   run file is the result of this step.
 2. Rotate the ligand by `alpha`, `beta` and `gamma` around its centre.
 3. Move the ligand by `x`, `y` and `z`.
 
-The receptor does not move. So `output.cif` holds enough data to rebuild every
-individual of the run, not only the decoys that have coordinates in it.
+The receptor does not move: model 1 is the receptor of each decoy. So the run
+file alone rebuilds every individual of the run, with no input file. This is
+what `select` does.
 
 ## Algorithm
 
@@ -368,9 +484,10 @@ gdock uses:
 - **Early Stopping**: Converges when no improvement for 50 generations
 - **Hall of Fame**: Keeps the unique decoys of all generations. If two decoys
   are almost the same, it keeps the better one.
-- **Clustering**: FCC-based clustering of the Hall of Fame
-- **Output**: The cluster centres and the five best decoys by score go into
-  `output.cif`, with the trace of every individual of every generation
+- **Clustering**: FCC-based clustering, in `select`, of the best unique
+  decoys of the run
+- **Output**: `run` writes the trace of every individual of every generation.
+  `select` reads it and writes the models, by rank or by cluster
 
 ## Python
 
@@ -395,8 +512,8 @@ chains = {"receptor_chain": "A", "ligand_chain": "B"}
 scores = gdock.score(complex_cif, complex_cif, **chains)
 print(scores)  # {"vdw": ..., "elec": ..., "desolv": ..., "clash": ..., "total": ...}
 
-# Run the docking
-result = gdock.dock(
+# Step 1: run the docking. This writes the trace, and selects no model.
+result = gdock.run(
     complex_cif,
     complex_cif,
     **chains,
@@ -404,14 +521,19 @@ result = gdock.dock(
 )
 print(f"Generations run: {result['generationsRun']}")
 print(f"Converged early: {result['convergedEarly']}")
+open("run.cif", "w").write(result["output"])  # the same file as the CLI
 
-best = result["models"][0]
-print(f"Best score: {best['score']}")
-open("best.cif", "w").write(best["cif"])  # receptor + docked ligand
-open("output.cif", "w").write(result["output"])  # the same file as the CLI
+# Step 2: pick the models. One run, as many selections as you want.
+best = gdock.select(result["output"])
+print(f"Best score: {best['models'][0]['score']}")
+open("best.cif", "w").write(best["models"][0]["cif"])  # receptor + docked ligand
+open("models.cif", "w").write(best["output"])  # the same file as the CLI
+
+clusters = gdock.select(result["output"], criterion="cluster")
+by_vdw = gdock.select(result["output"], top=20, ordered_by="vdw")
 
 # Use a HADDOCK AIR file for the restraints
-result = gdock.dock(complex_cif, complex_cif, **chains, restraints="ambig.tbl")
+result = gdock.run(complex_cif, complex_cif, **chains, restraints="ambig.tbl")
 ```
 
 ### `score`
@@ -424,10 +546,10 @@ score(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None,
 Calculates the energy terms of a complex, without restraints. The result has
 the keys `vdw`, `elec`, `desolv`, `clash` and `total`.
 
-### `dock`
+### `run`
 
 ```python
-dock(
+run(
     receptor_cif,
     ligand_cif,
     receptor_chain=None,
@@ -445,40 +567,87 @@ dock(
 ) -> dict
 ```
 
-Runs the genetic algorithm. `restraints` is a list of
-`(receptor_resseq, ligand_resseq)` pairs, or the path of a HADDOCK AIR `.tbl`
-file. The result is:
+Runs the genetic algorithm. This is the [`run`](#docking-run) subcommand.
+`restraints` is a list of `(receptor_resseq, ligand_resseq)` pairs, or the
+path of a HADDOCK AIR `.tbl` file. The result is:
 
 ```text
 {
   "generationsRun": int,    # generations that the GA did
   "convergedEarly": bool,   # True if the GA stopped before max_generations
-  "models": [...],          # the output decoys, best score first
-  "output": str             # the output.cif text, as the CLI writes it
+  "output": str             # the run file text, as the CLI `run` writes it
 }
 ```
 
-The models are the cluster centres and the five best decoys by score. Each
-model has these keys:
-
-- `model`: its model number in `output`
-- `scoreRank`: its rank by score in the Hall of Fame
-- `clusterRank`, `clusterSize`: its cluster, or `None` if it is not a cluster
-  centre
-- `generation`, `individual`: its row in `_gdock_individual`
-- `score`, `vdw`, `elec`, `desolv`, `air`, `clash`: the score and the energy
-  terms
-- `cif`: the mmCIF text of the full complex (receptor and docked ligand)
+`run` selects no model, as the subcommand does not. The run file holds every
+individual of every generation and the two input models, so `select` rebuilds
+any decoy of the run from it. Pass `output` to `select` to get the models.
 
 In `output`, the inputs have the names `receptor` and `ligand`, because the
 functions get text, not files.
+
+### `select`
+
+```python
+select(
+    run_cif,
+    criterion="rank",        # or "cluster"
+    top=None,                # default: the value in the run file
+    ordered_by="score",      # score, vdw, elec, desolv, air or clash
+    fcc_cutoff=None,         # default: the value in the run file
+    contact_distance=None,   # default: the value in the run file
+    min_cluster_size=None,   # default: the value in the run file
+    pool=None,               # default: the Hall of Fame size of the run
+    source="run.cif",        # the name to record for the run file
+) -> dict
+```
+
+Picks the output models from the run file text that `run` returns. This is
+the [`select`](#select-the-models-select) subcommand, with the same two
+criteria and the same defaults: the run file records the settings of its run,
+so a selection with no argument repeats what the run itself would do. The
+result is:
+
+```text
+{
+  "models": [...],   # the output decoys, best first
+  "output": str      # the `models.cif` text, as the CLI `select` writes it
+}
+```
+
+Each model has these keys:
+
+- `model`: its model number in `output`
+- `scoreRank`: its rank by the term that `ordered_by` names
+- `clusterRank`, `clusterSize`: its cluster, or `None` with `criterion="rank"`
+- `generation`, `individual`: its row in `_gdock_individual`
+- `score`, `vdw`, `elec`, `desolv`, `air`, `clash`: the score and the energy
+  terms, as the run file holds them, with 4 decimals
+- `cif`: the mmCIF text of the full complex (receptor and docked ligand)
+
+A run holds every individual of every generation, so a second selection needs
+no new run:
+
+```python
+result = gdock.run(complex_cif, complex_cif, **chains, restraints=[(933, 6)])
+best = gdock.select(result["output"], top=20)
+centres = gdock.select(result["output"], criterion="cluster", fcc_cutoff=0.4)
+```
+
+`source` names the run file in `_ma_data`, so a `models.cif` points back to
+the file that its decoys come from. The functions get text, not files, so
+there is no name to take from the input.
+
+The genes in the run file have 8 decimals, so a rebuilt decoy matches the
+decoy of the run atom for atom. The scores have 4 decimals, so a weighted sum
+of the energy terms of a model is only that close to its `score`.
 
 ### Other functions
 
 - `generate_restraints(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0, mode="ambig")`:
   Finds restraint pairs from the interface of a complex in the bound position.
   `mode` is `"ambig"` or `"unambig"`, as in the `restraints` subcommand. The
-  result is valid input for `dock`.
+  result is valid input for `run`.
 - `tbl_to_pairs(tbl)`: Converts the text of a HADDOCK AIR `.tbl` file into
   restraint pairs.
 - `contacts(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0)`: Returns the sorted list of
@@ -493,15 +662,24 @@ functions get text, not files.
 - All functions take mmCIF text, not PDB text. The arguments are now
   `receptor_cif` and `ligand_cif`, with the new `receptor_chain` and
   `ligand_chain`.
-- `dock`: `models` has the cluster centres and the five best decoys, in one
-  list. `clusteredModels` is removed: a cluster centre has `clusterRank` and
-  `clusterSize`.
-- `dock`: each model has `cif` in place of `pdb`, `score` in place of
+- `dock` is removed. The docking is now two steps, as it is on the command
+  line: `run` does the genetic algorithm, and `select` picks the models from
+  the run file that it writes. Replace `gdock.dock(...)["models"]` with:
+
+  ```python
+  result = gdock.run(...)                       # the same arguments as dock
+  models = gdock.select(result["output"])["models"]
+  ```
+
+- `run`: the result has `generationsRun`, `convergedEarly` and the new
+  `output`, the run file text. It has no `models`: `select` gives those.
+- `select`: `clusteredModels` is removed. `criterion="cluster"` gives the
+  cluster centres, and each has `clusterRank` and `clusterSize`.
+- `select`: each model has `cif` in place of `pdb`, `score` in place of
   `fitness`, `scoreRank` in place of `rank`, and the new keys `model`,
   `clusterRank`, `generation` and `individual`.
-- `dock`: the result has the new key `output`, with the `output.cif` text.
-- `dock`: `sampling` is removed. `output` has every individual of every
-  generation.
+- `sampling` is removed. The run file has every individual of every
+  generation, so a large `top` in `select` does what `sampling` did.
 
 ### Changes from version 0.5.0
 
@@ -542,7 +720,7 @@ The package is written to `wasm/pkg/`.
 ### JavaScript usage
 
 ```ts
-import init, { list_chains, run_docking, score_structures } from "./pkg/gdock_wasm.js";
+import init, { list_chains, run_docking, score_structures, select } from "./pkg/gdock_wasm.js";
 
 await init();
 
@@ -553,13 +731,21 @@ const scores = score_structures(complexCif, complexCif, "A", "B", 0.4, 0.05, 3.4
 console.log(scores.total);
 
 const pairs = JSON.stringify([[933, 6], [936, 8]]);
-const result = run_docking(complexCif, complexCif, "A", "B", pairs);
-console.log(result.models[0].score);
-console.log(result.output); // the output.cif text
+
+// Step 1: run. This gives the trace of the run and no model.
+const run = run_docking(complexCif, complexCif, "A", "B", pairs);
+console.log(run.output); // the run file text
+
+// Step 2: select. The run file holds every individual, so a new criterion
+// needs no new run.
+const best = select(run.output, "rank", 5);
+console.log(best.models[0].score);
+const centres = select(run.output, "cluster");
+console.log(centres.output); // the models.cif text
 ```
 
 `run_docking` blocks until the docking is complete. Call it from a Web Worker
-to keep the page responsive.
+to keep the page responsive. `select` is fast, because it does no docking.
 
 ### Functions
 
@@ -570,7 +756,8 @@ one chain.
 | Function | Python function |
 |---|---|
 | `score_structures(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, w_vdw, w_elec, w_desolv, w_clash?)` | `score` |
-| `run_docking(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `dock` |
+| `run_docking(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `run` |
+| `select(run_cif, criterion?, top?, ordered_by?, fcc_cutoff?, contact_distance?, min_cluster_size?, pool?, source?)` | `select` |
 | `generate_restraints(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, cutoff?, mode?)` | `generate_restraints` |
 | `tbl_to_pairs(tbl)` | `tbl_to_pairs` |
 | `list_chains(cif)` | none |
@@ -588,15 +775,23 @@ The differences from the Python functions are:
 - `max_generations` and `seed` are `BigInt` values, for example `250n`.
 - Each model also has `ligandCif`, the docked ligand without the receptor.
 - There are no `contacts` and `cluster_contacts` functions.
+- `select` has no file to read, so it takes the run file text. `source` is the
+  name to record for that text, and defaults to `run.cif`.
 
-The result of `run_docking` has the same keys as the result of the Python
-`dock`: `generationsRun`, `convergedEarly`, `models` and `output`.
+The result of `run_docking` has `generationsRun`, `convergedEarly` and
+`output`, the run file text. The result of `select` has `models` and `output`,
+the `models.cif` text. The models have the keys that the Python `select`
+gives, plus `ligandCif`.
 
 ## Website
 
 The `website/` directory has the source of [gdock.org](https://gdock.org). It
 is a React + Vite + Tailwind page with an in-browser docking engine, the
 [WebAssembly](#webassembly) bindings.
+
+The Dock tab runs and selects in two steps, like the command line. After a
+run, the criterion, the term and the number of models stay editable: a change
+picks the models again from the run file in the page, with no new docking.
 
 ### Development
 
@@ -628,10 +823,10 @@ npm run preview      # serve dist/ locally to check prod build
 |---|---|
 | `website/src/components/sections/Gdock.tsx` | Tabs of the in-browser tool |
 | `website/src/components/sections/gdock/ScoreJob.tsx` | Score tab |
-| `website/src/components/sections/gdock/DockJob.tsx` | Dock tab, `.gdock` save/restore |
-| `website/src/components/sections/gdock/StructureUpload.tsx` | mmCIF upload card with the chain picker |
-| `website/src/hooks/useGdockWasm.ts` | Typed wrappers of the WASM functions; `runDocking()` starts the worker |
-| `website/src/docking.worker.ts` | Web Worker that calls WASM `run_docking` |
+| `website/src/components/sections/gdock/DockJob.tsx` | Dock tab, selection controls, `.gdock` save/restore |
+| `website/src/components/sections/gdock/StructureUpload.tsx` | mmCIF upload card (`.cif` or `.cif.gz`) with the chain picker |
+| `website/src/hooks/useGdockWasm.ts` | Typed wrappers of the WASM functions; `runDocking()` and `selectModels()` start the worker |
+| `website/src/docking.worker.ts` | Web Worker for the `dock` and `select` jobs |
 | `website/src/components/MolstarViewer.tsx` | Mol* v5 viewer (all panels hidden) |
 | `website/src/components/DockResultCard.tsx` | Per-decoy card with 3D viewer |
 
@@ -641,23 +836,25 @@ The Dock tab saves a job as gzip-compressed JSON (`fflate.gzipSync`):
 
 ```text
 {
-  "version": 2,
+  "version": 3,
   "receptor": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "A" },
   "ligand": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "B" },
   "restraintPairs": [[933, 6], [936, 8]],
+  "selection": { "criterion": "rank", "orderedBy": "score", "top": 5 },
   "result": {
     "generationsRun": 66,
     "convergedEarly": true,
     "executionTimeMs": 14300,
     "models": [...],
-    "output": "data_gdock ..."
+    "output": "data_gdock ...",
+    "modelsCif": "data_gdock ..."
   }
 }
 ```
 
 The filename is `gdock_<8hexchars>.gdock`. The hex characters are a djb2 hash
-of receptor + ligand + restraint pairs. Version 1 files had PDB input. The
-Dock tab does not load them.
+of receptor + ligand + restraint pairs. Version 1 files had PDB input, and
+version 2 files had the decoys in `output`. The Dock tab does not load them.
 
 ### Deployment
 

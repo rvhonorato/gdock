@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { readFileAsText, readFileAsArrayBuffer } from './utils';
+import { gzipSync } from 'fflate';
+import { readFileAsText, readFileAsArrayBuffer, readStructureFile } from './utils';
 import { Th } from './Th';
 
 // ── readFileAsText ────────────────────────────────────────────────────────────
@@ -20,6 +21,28 @@ describe('readFileAsText', () => {
     const file = new File(['line1\nline2\nline3'], 'multiline.txt', { type: 'text/plain' });
     const result = await readFileAsText(file);
     expect(result).toBe('line1\nline2\nline3');
+  });
+});
+
+// ── readStructureFile ─────────────────────────────────────────────────────────
+describe('readStructureFile', () => {
+  const cif = 'data_x\n_atom_site.id\n1\n';
+
+  it('reads a plain .cif file', async () => {
+    const file = new File([cif], '2oob.cif', { type: 'chemical/x-mmcif' });
+    expect(await readStructureFile(file)).toBe(cif);
+  });
+
+  it('reads a gzipped .cif.gz file', async () => {
+    const gz = gzipSync(new TextEncoder().encode(cif));
+    const file = new File([gz.buffer as ArrayBuffer], '2oob.cif.gz', { type: 'application/gzip' });
+    expect(await readStructureFile(file)).toBe(cif);
+  });
+
+  it('reads a gzipped file whose name lost the .gz suffix', async () => {
+    const gz = gzipSync(new TextEncoder().encode(cif));
+    const file = new File([gz.buffer as ArrayBuffer], '2oob.cif', { type: 'chemical/x-mmcif' });
+    expect(await readStructureFile(file)).toBe(cif);
   });
 });
 
