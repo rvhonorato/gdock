@@ -3,83 +3,70 @@ import { render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { DockJob } from './DockJob';
-import receptorRaw from '../../../__fixtures__/2oob_A.pdb?raw';
-import ligandRaw from '../../../__fixtures__/2oob_B.pdb?raw';
+import complexRaw from 'virtual:complex-cif';
 
-function makePdbFile(name: string, content: string): File {
-  return new File([content], name, { type: 'chemical/x-pdb' });
+function makeCifFile(name: string, content: string): File {
+  return new File([content], name, { type: 'chemical/x-mmcif' });
 }
 
-// Only .pdb inputs (not the .gdock restore input)
-function getPdbInputs(container: HTMLElement) {
-  return container.querySelectorAll<HTMLInputElement>('input[type="file"][accept=".pdb"]');
+type User = ReturnType<typeof userEvent.setup>;
+
+// Upload the two-chain file as one partner and pick the chain.
+async function uploadChain(user: User, container: HTMLElement, label: 'Receptor' | 'Ligand', chain: string) {
+  const view = within(container);
+  await user.upload(view.getByLabelText(`${label} file`), makeCifFile('2oob.cif', complexRaw));
+  await user.selectOptions(await view.findByLabelText(`${label} chain`), chain);
 }
 
-function getSelects(container: HTMLElement) {
-  return container.querySelectorAll<HTMLSelectElement>('select');
+function residueSelect(container: HTMLElement, label: 'Receptor' | 'Ligand') {
+  return within(container).getByLabelText<HTMLSelectElement>(`${label} residue`);
 }
 
-// Upload both files and add the first available restraint pair.
-// Returns the container after setup.
-async function uploadAndAddRestraint(
-  user: ReturnType<typeof userEvent.setup>,
-  container: HTMLElement,
-) {
-  await user.upload(getPdbInputs(container)[0], makePdbFile('2oob_A.pdb', receptorRaw));
-  await user.upload(getPdbInputs(container)[1], makePdbFile('2oob_B.pdb', ligandRaw));
+// Upload both partners and add the first available restraint pair.
+async function uploadAndAddRestraint(user: User, container: HTMLElement) {
+  await uploadChain(user, container, 'Receptor', 'A');
+  await uploadChain(user, container, 'Ligand', 'B');
 
   await waitFor(() => {
-    const sels = getSelects(container);
-    expect(sels[0]).not.toBeDisabled();
-    expect(sels[1]).not.toBeDisabled();
+    expect(residueSelect(container, 'Receptor')).not.toBeDisabled();
+    expect(residueSelect(container, 'Ligand')).not.toBeDisabled();
   });
 
-  const sels = getSelects(container);
-  await user.selectOptions(sels[0], sels[0].options[1].value);
-  await user.selectOptions(sels[1], sels[1].options[1].value);
+  for (const label of ['Receptor', 'Ligand'] as const) {
+    const select = residueSelect(container, label);
+    await user.selectOptions(select, select.options[1].value);
+  }
   await user.click(within(container).getByRole('button', { name: 'Add' }));
 }
 
 describe('DockJob (real WASM)', () => {
   it('renders description, upload areas, restraints section and disabled dock button', () => {
     const { container } = render(<DockJob />);
-    expect(within(container).getByText(/upload a receptor and ligand pdb/i)).toBeInTheDocument();
+    expect(within(container).getByText(/upload a receptor and ligand mmcif/i)).toBeInTheDocument();
     expect(within(container).getByText('Receptor')).toBeInTheDocument();
     expect(within(container).getByText('Ligand')).toBeInTheDocument();
     expect(within(container).getByText('Restraints')).toBeInTheDocument();
     expect(within(container).getByRole('button', { name: /dock/i })).toBeDisabled();
   });
 
-  it('shows filename after uploading receptor', async () => {
+  it('shows the filename after an upload', async () => {
     const user = userEvent.setup();
     const { container } = render(<DockJob />);
-    await user.upload(getPdbInputs(container)[0], makePdbFile('2oob_A.pdb', receptorRaw));
-    expect(await within(container).findByText('2oob_A.pdb')).toBeInTheDocument();
+    await user.upload(within(container).getByLabelText('Ligand file'), makeCifFile('2oob.cif', complexRaw));
+    expect(await within(container).findByText('2oob.cif')).toBeInTheDocument();
   });
 
-  it('shows filename after uploading ligand', async () => {
+  it('fills the residue select only after a chain is chosen', async () => {
     const user = userEvent.setup();
     const { container } = render(<DockJob />);
-    await user.upload(getPdbInputs(container)[1], makePdbFile('2oob_B.pdb', ligandRaw));
-    expect(await within(container).findByText('2oob_B.pdb')).toBeInTheDocument();
-  });
+    expect(residueSelect(container, 'Receptor')).toBeDisabled();
+    await user.upload(within(container).getByLabelText('Receptor file'), makeCifFile('2oob.cif', complexRaw));
+    await within(container).findByLabelText('Receptor chain');
+    expect(residueSelect(container, 'Receptor')).toBeDisabled();
 
-  it('populates receptor residue select after upload', async () => {
-    const user = userEvent.setup();
-    const { container } = render(<DockJob />);
-    expect(getSelects(container)[0]).toBeDisabled();
-    await user.upload(getPdbInputs(container)[0], makePdbFile('2oob_A.pdb', receptorRaw));
-    await waitFor(() => expect(getSelects(container)[0]).not.toBeDisabled());
-    expect(getSelects(container)[0].options.length).toBeGreaterThan(1);
-  });
-
-  it('populates ligand residue select after upload', async () => {
-    const user = userEvent.setup();
-    const { container } = render(<DockJob />);
-    expect(getSelects(container)[1]).toBeDisabled();
-    await user.upload(getPdbInputs(container)[1], makePdbFile('2oob_B.pdb', ligandRaw));
-    await waitFor(() => expect(getSelects(container)[1]).not.toBeDisabled());
-    expect(getSelects(container)[1].options.length).toBeGreaterThan(1);
+    await user.selectOptions(within(container).getByLabelText('Receptor chain'), 'A');
+    await waitFor(() => expect(residueSelect(container, 'Receptor')).not.toBeDisabled());
+    expect(residueSelect(container, 'Receptor').options.length).toBeGreaterThan(1);
   });
 
   it('shows restraint pair and enables dock button after adding pair', async () => {
@@ -100,7 +87,7 @@ describe('DockJob (real WASM)', () => {
     expect(within(container).getByRole('button', { name: /dock/i })).toBeDisabled();
   });
 
-  it('runs docking and shows results table with clustered and ranked poses', async () => {
+  it('runs docking and shows the decoys', async () => {
     const user = userEvent.setup();
     const { container } = render(<DockJob />);
     await uploadAndAddRestraint(user, container);
@@ -112,20 +99,21 @@ describe('DockJob (real WASM)', () => {
     // Stats panel
     expect(within(container).getByText('generations')).toBeInTheDocument();
     expect(within(container).getByText('total runtime')).toBeInTheDocument();
+    expect(within(container).getByRole('button', { name: /download output\.cif/i })).toBeInTheDocument();
 
-    // At least one clustered pose row
-    expect(within(container).getByText('model_1.pdb')).toBeInTheDocument();
+    expect(within(container).getByText('decoy 1')).toBeInTheDocument();
 
-    // At least one ranked pose row
-    expect(within(container).getByText('ranked_1.pdb')).toBeInTheDocument();
-
-    // Numeric cells (fitness, vdw, elec, desolv, air) should contain finite numbers.
-    // The cluster column for ranked poses shows '—' — skip those.
+    // Numeric cells (score, vdw, elec, desolv, air, cluster) contain finite
+    // numbers. The cluster column of a decoy that is not a centre shows '—'.
     const cells = Array.from(container.querySelectorAll<HTMLElement>('td.font-mono.tabular-nums'))
       .filter(c => c.textContent !== '—');
     expect(cells.length).toBeGreaterThan(0);
     cells.forEach(cell => {
       expect(isFinite(parseFloat(cell.textContent ?? ''))).toBe(true);
     });
+    // At least one decoy is a cluster centre, so not every row has '—'.
+    const rows = within(container).getAllByText(/^decoy \d+$/).length;
+    const dashes = within(container).queryAllByText('—').length;
+    expect(dashes).toBeLessThan(rows);
   }, 250_000);
 });

@@ -24,11 +24,9 @@ const steps = [
   {
     number: 2,
     title: 'Prepare your input',
-    description: 'You need two PDB files (receptor and ligand) and residue restraints indicating which residues should be in contact.',
-    code: `# Download and split a complex from the PDB
-curl -sL https://files.rcsb.org/download/2OOB.pdb -o 2OOB.pdb
-awk '/^ATOM/ && substr($0,22,1)=="A"' 2OOB.pdb > 2oob_A.pdb
-awk '/^ATOM/ && substr($0,22,1)=="B"' 2OOB.pdb > 2oob_B.pdb
+    description: 'You need the receptor and the ligand in mmCIF format, from one file or two, and residue restraints indicating which residues should be in contact.',
+    code: `# Download a complex from the PDB: chain A is the receptor, chain B is the ligand
+curl -sL https://files.rcsb.org/download/2OOB.cif -o 2oob.cif
 
 # Restraints format: receptor_resid:ligand_resid pairs
 # Example: 933:6,936:8,940:42,941:44,946:45,950:46`,
@@ -39,22 +37,20 @@ awk '/^ATOM/ && substr($0,22,1)=="B"' 2OOB.pdb > 2oob_B.pdb
     title: 'Run docking',
     description: 'Execute gdock with your structures and restraints. Most runs complete in ~15 seconds.',
     code: `gdock run \\
-  --receptor 2oob_A.pdb \\
-  --ligand 2oob_B.pdb \\
+  --receptor 2oob.cif:A \\
+  --ligand 2oob.cif:B \\
   --restraints 933:6,936:8,940:42,941:44,946:45,950:46`,
     note: null,
   },
   {
     number: 4,
     title: 'Analyze results',
-    description: 'gdock outputs cluster representatives, top-ranked models, and a metrics file with scores.',
-    code: `# Output files
-results/model_*.pdb    # Cluster representatives
-results/ranked_*.pdb   # Top 5 models by score
-results/metrics.tsv    # Scores and DockQ values
+    description: 'gdock writes one mmCIF file with the cluster centres, the five best models by score, and the full trace of the run.',
+    code: `# Models, scores and every individual of the run
+output.cif
 
-# View metrics
-cat results/metrics.tsv`,
+# View the models
+pymol output.cif`,
     note: null,
   },
 ]

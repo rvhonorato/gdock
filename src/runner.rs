@@ -1,5 +1,5 @@
 //! Top-level GA runner — the single source of truth for the evolution loop.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rand::rngs::StdRng;
 
@@ -7,9 +7,10 @@ use crate::clustering::{self, ClusteringConfig};
 use crate::constants::{
     CONVERGENCE_THRESHOLD, CONVERGENCE_WINDOW, ENABLE_EARLY_STOPPING, NUM_OUTPUT_MODELS,
 };
+use crate::evaluator::{Evaluator, Metrics};
 use crate::hall_of_fame::{HallOfFame, HallOfFameEntry};
 use crate::population::Population;
-use crate::structure::{combine_molecules, Molecule};
+use crate::structure::Molecule;
 
 /// Result returned by [`run_ga`] after the evolution loop completes.
 pub struct GaResult {
@@ -18,14 +19,14 @@ pub struct GaResult {
     pub generations_run: u64,
     /// `true` if the loop terminated because of the early-stopping criterion.
     pub converged_early: bool,
-    /// The population after the final `eval_fitness` call.
-    pub final_population: Population,
 }
 
 /// Run the genetic algorithm evolution loop.
 ///
 /// `on_generation` is called once per generation **after** fitness evaluation and
-/// Hall-of-Fame update, but **before** the early-stopping check. This lets callers
+/// Hall-of-Fame update, but **before** the early-stopping check. It is also
+/// called for the final population, so each Hall-of-Fame entry comes from a
+/// population that the caller saw. This lets callers
 /// (e.g. the CLI) display per-generation progress without duplicating the core loop
 /// logic. Pass `|_, _| {}` when no reporting is needed.
 pub fn run_ga<F>(
@@ -46,7 +47,7 @@ where
 
     while generation_count < max_generations {
         pop.eval_fitness();
-        hall_of_fame.add_from_population(&pop.chromosomes);
+        hall_of_fame.add_from_population(&pop.chromosomes, generation_count);
 
         let best_fitness = pop.get_min_fittest().fitness;
 
@@ -79,14 +80,16 @@ where
     // Skipped on early-stop: the last loop iteration already evaluated and added to HoF.
     if !converged_early {
         pop.eval_fitness();
-        hall_of_fame.add_from_population(&pop.chromosomes);
+        hall_of_fame.add_from_population(&pop.chromosomes, generation_count);
+        // The Hall of Fame can now hold decoys of this population, so the
+        // caller must see it too.
+        on_generation(generation_count, &pop);
     }
 
     GaResult {
         hall_of_fame,
         generations_run: generation_count,
         converged_early,
-        final_population: pop,
     }
 }
 
@@ -109,21 +112,17 @@ pub fn select_models(
     receptor: &Molecule,
     ligand: &Molecule,
 ) -> SelectedModels {
-    // Build receptor+ligand complexes for every HoF entry.
-    let complexes: Vec<Molecule> = hof_entries
+    // FCC clustering. Keep only the contacts of each complex, not its atoms:
+    // a Hall of Fame has hundreds of entries.
+    let cluster_config = ClusteringConfig::default();
+    let contact_sets: Vec<_> = hof_entries
         .iter()
         .map(|e| {
-            let docked = ligand
-                .clone()
-                .rotate(e.genes[0], e.genes[1], e.genes[2])
-                .displace(e.genes[3], e.genes[4], e.genes[5]);
-            combine_molecules(receptor, &docked)
+            let docked = ligand.docked(&e.genes);
+            clustering::contacts_between(receptor, &docked, cluster_config.contact_distance)
         })
         .collect();
-
-    // FCC clustering.
-    let cluster_config = ClusteringConfig::default();
-    let clusters = clustering::cluster_structures(&complexes, &cluster_config);
+    let clusters = clustering::cluster_contact_sets(&contact_sets, &cluster_config);
 
     // Pick cluster centres sorted by fitness.
     let mut cluster_centers: Vec<(usize, f64, usize)> = clusters
@@ -170,6 +169,66 @@ pub fn select_models(
     SelectedModels { clustered, ranked }
 }
 
+/// The cluster of a decoy that is a cluster centre.
+#[derive(Debug, Clone, Copy)]
+pub struct Cluster {
+    /// From 1, best score first.
+    pub rank: usize,
+    pub size: usize,
+}
+
+/// One output decoy.
+#[derive(Debug)]
+pub struct Decoy {
+    /// The genes, the score and the energy terms.
+    pub entry: HallOfFameEntry,
+    /// The ligand in its docked position.
+    pub ligand: Molecule,
+    /// The rank by score in the Hall of Fame, from 1.
+    pub score_rank: usize,
+    pub cluster: Option<Cluster>,
+    /// The DockQ metrics, if the run has a reference.
+    pub metrics: Option<Metrics>,
+}
+
+/// Select the decoys from the Hall of Fame: the cluster centres and the best
+/// decoys by score. The decoys are in the sequence of their score.
+pub fn hof_decoys(
+    entries: &[HallOfFameEntry],
+    receptor: &Molecule,
+    ligand: &Molecule,
+    eval: Option<&Evaluator>,
+) -> Vec<Decoy> {
+    let selected = select_models(entries, receptor, ligand);
+    let clusters: HashMap<usize, Cluster> = selected
+        .clustered
+        .iter()
+        .enumerate()
+        .map(|(i, &(idx, size))| (idx, Cluster { rank: i + 1, size }))
+        .collect();
+
+    // A cluster centre can be far down the score order, so rank all entries.
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by(|&a, &b| entries[a].fitness.total_cmp(&entries[b].fitness));
+
+    order
+        .into_iter()
+        .enumerate()
+        .filter(|(_, idx)| clusters.contains_key(idx) || selected.ranked.contains(idx))
+        .map(|(rank, idx)| {
+            let entry = entries[idx].clone();
+            let ligand = ligand.docked(&entry.genes);
+            Decoy {
+                metrics: eval.map(|e| e.calc_metrics(&ligand)),
+                ligand,
+                score_rank: rank + 1,
+                cluster: clusters.get(&idx).copied(),
+                entry,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,7 +247,7 @@ mod tests {
             name: "CA".to_string(),
             altloc: ' ',
             resname: "ALA".to_string(),
-            chainid: 'A',
+            chainid: "A".to_string(),
             resseq: 1,
             icode: ' ',
             x: 0.0,
@@ -210,7 +269,7 @@ mod tests {
             name: "CA".to_string(),
             altloc: ' ',
             resname: "ALA".to_string(),
-            chainid: 'B',
+            chainid: "B".to_string(),
             resseq: 1,
             icode: ' ',
             x: 5.0,
@@ -271,5 +330,29 @@ mod tests {
             result.hall_of_fame.len() <= HALL_OF_FAME_MAX_SIZE,
             "HoF should not exceed HALL_OF_FAME_MAX_SIZE"
         );
+    }
+
+    #[test]
+    fn each_hof_entry_comes_from_a_population_that_the_caller_saw() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
+        let mut seen = std::collections::HashMap::new();
+        let result = run_ga(
+            minimal_population(10),
+            &mut rng,
+            5,
+            HALL_OF_FAME_MAX_SIZE,
+            |gen, pop| {
+                for (i, c) in pop.chromosomes.iter().enumerate() {
+                    seen.insert((gen, i), c.genes.clone());
+                }
+            },
+        );
+
+        // The run did not stop early, so it also evaluated a final population.
+        assert!(!result.converged_early);
+        assert!(seen.contains_key(&(result.generations_run, 0)));
+        for entry in result.hall_of_fame.entries() {
+            assert_eq!(seen[&(entry.generation, entry.individual)], entry.genes);
+        }
     }
 }

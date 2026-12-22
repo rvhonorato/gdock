@@ -49,11 +49,12 @@ docking jobs without installing anything locally.
 - **Information-driven**: Uses residue restraints to guide docking
 - **Flexible scoring**: Configurable energy weights (VDW, electrostatics,
   desolvation, restraints, clashes)
-- **Clash penalty**: Poses with overlapping atoms get a worse score
+- **Clash penalty**: Decoys with overlapping atoms get a worse score
 - **Quality metrics**: Optional DockQ calculation when reference structure is
   provided
 - **Clustering**: FCC-based clustering to group similar solutions
-- **Sampling**: Collect a large pool of unique diverse conformations with `--sampling`
+- **One output file**: Every run writes a single [`output.cif`](#output). It
+  has the full trace of the run, and enough data to rebuild any decoy
 - **Bindings**: Use gdock from [Python](#python) (`pip install gdock`) or in the browser
   ([WebAssembly](#webassembly))
 
@@ -76,19 +77,18 @@ Requires [Rust](https://www.rust-lang.org/tools/install) 1.85 or later.
 ## Quick Start
 
 ```bash
-# Prepare some input data
-curl -sL https://files.rcsb.org/download/2OOB.pdb -o 2OOB.pdb
-awk '/^ATOM/ && substr($0,22,1)=="A"' 2OOB.pdb > 2oob_A.pdb
-awk '/^ATOM/ && substr($0,22,1)=="B"' 2OOB.pdb > 2oob_B.pdb
+# Get some input data
+curl -sL https://files.rcsb.org/download/2OOB.cif -o 2oob.cif
 
-# Run docking
+# Run docking: chain A is the receptor, chain B is the ligand
 gdock run \
-  --receptor 2oob_A.pdb \
-  --ligand 2oob_B.pdb \
+  --receptor 2oob.cif:A \
+  --ligand 2oob.cif:B \
   --restraints 933:6,936:8,940:42,941:44,946:45,950:46
 ```
 
-Most docking runs complete in ~15 seconds on standard hardware.
+The run writes one file, `output.cif`. Most docking runs complete in ~15
+seconds on standard hardware.
 
 ## Usage
 
@@ -100,39 +100,23 @@ Run the full genetic algorithm docking:
 
 ```bash
 gdock run \
-  --receptor receptor.pdb \
-  --ligand ligand.pdb \
+  --receptor receptor.cif:A \
+  --ligand ligand.cif:B \
   --restraints 933:6,936:8,940:42
 ```
 
-With a reference structure for DockQ calculation:
+With a reference complex for the DockQ metrics. The reference needs the chain
+of each partner, the receptor chain first:
 
 ```bash
 gdock run \
-  --receptor receptor.pdb \
-  --ligand ligand.pdb \
+  --receptor receptor.cif:A \
+  --ligand ligand.cif:B \
   --restraints 933:6,936:8,940:42 \
-  --reference native.pdb
+  --reference native.cif:A:B
 ```
 
 See the [Command reference](#command-reference) for all options.
-
-#### Sampling mode
-
-Use `--sampling N` to collect a large pool of diverse conformations from a single
-GA run. This is useful when you need more than the default 5 output models — for
-example, to feed a downstream selection step:
-
-```bash
-gdock run \
-  --receptor receptor.pdb \
-  --ligand ligand.pdb \
-  --restraints 933:6,936:8,940:42 \
-  --sampling 500
-```
-
-The poses are written to the `sampling/` directory (see [Output](#output)).
-The normal `model_*.pdb` / `ranked_*.pdb` output is still produced.
 
 ### Scoring (`score`)
 
@@ -140,8 +124,8 @@ Calculate energy components without running the GA:
 
 ```bash
 gdock score \
-  --receptor receptor.pdb \
-  --ligand ligand.pdb \
+  --receptor receptor.cif:A \
+  --ligand ligand.cif:B \
   --restraints 933:6,936:8,940:42
 ```
 
@@ -151,8 +135,8 @@ Generate restraints from interface contacts in a native structure:
 
 ```bash
 gdock restraints \
-  --receptor receptor_ref.pdb \
-  --ligand ligand_ref.pdb \
+  --receptor native.cif:A \
+  --ligand native.cif:B \
   --cutoff 5.0
 ```
 
@@ -187,67 +171,106 @@ Options:
 $ gdock run -h
 Run the genetic algorithm docking
 
-Usage: gdock run [OPTIONS] --receptor <FILE> --ligand <FILE> --restraints <PAIRS>
+Usage: gdock run [OPTIONS] --receptor <FILE[:CHAIN]> --ligand <FILE[:CHAIN]> --restraints <PAIRS>
 
 Options:
-  -r, --receptor <FILE>     Receptor PDB file
-  -l, --ligand <FILE>       Ligand PDB file
-      --restraints <PAIRS>  Comma-separated restraint pairs receptor:ligand (e.g., 10:45,15:50)
-      --reference <FILE>    Reference PDB file for DockQ calculation
-      --debug               Debug mode: use DockQ as fitness (requires --reference)
-  -o, --output-dir <DIR>    Output directory for results (default: current directory)
-      --no-clust            Disable clustering, output best_by_score and best_by_dockq only
-  -n, --nproc <NUM>         Number of processors to use (default: total - 2)
-      --sampling <NUM>      Collect up to NUM unique poses sorted by fitness into sampling/
-      --epoch               Write the full per-generation, per-individual trace to epoch.tsv.gz
-      --w_vdw <WEIGHT>      Weight for VDW energy term
-      --w_elec <WEIGHT>     Weight for electrostatic energy term
-      --w_desolv <WEIGHT>   Weight for desolvation energy term
-      --w_air <WEIGHT>      Weight for AIR restraint energy term
-      --w_clash <WEIGHT>    Weight for the clash-count penalty term (0 to disable)
-  -h, --help                Print help
+  -r, --receptor <FILE[:CHAIN]>
+          Receptor mmCIF file, and the chain to read (for example 2oob.cif:A)
+  -l, --ligand <FILE[:CHAIN]>
+          Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)
+      --restraints <PAIRS>
+          Comma-separated restraint pairs receptor:ligand (e.g., 10:45,15:50)
+      --reference <FILE:REC_CHAIN:LIG_CHAIN>
+          Reference mmCIF complex for the DockQ metrics, with the chain of each partner (for example 2oob.cif:A:B)
+      --debug
+          Debug mode: use DockQ as fitness (requires --reference)
+  -o, --output-dir <DIR>
+          Directory for output.cif (default: current directory)
+  -n, --nproc <NUM>
+          Number of processors to use (default: total - 2)
+      --w_vdw <WEIGHT>
+          Weight for VDW energy term
+      --w_elec <WEIGHT>
+          Weight for electrostatic energy term
+      --w_desolv <WEIGHT>
+          Weight for desolvation energy term
+      --w_air <WEIGHT>
+          Weight for AIR restraint energy term
+      --w_clash <WEIGHT>
+          Weight for the clash-count penalty term (0 to disable)
+  -h, --help
+          Print help
 ```
 
 ```
 $ gdock score -h
 Score structures without running the GA
 
-Usage: gdock score [OPTIONS] --receptor <FILE> --ligand <FILE>
+Usage: gdock score [OPTIONS] --receptor <FILE[:CHAIN]> --ligand <FILE[:CHAIN]>
 
 Options:
-  -r, --receptor <FILE>     Receptor PDB file
-  -l, --ligand <FILE>       Ligand PDB file
-      --restraints <PAIRS>  Comma-separated restraint pairs receptor:ligand (optional)
-      --reference <FILE>    Reference PDB file for DockQ calculation
-      --w_vdw <WEIGHT>      Weight for VDW energy term
-      --w_elec <WEIGHT>     Weight for electrostatic energy term
-      --w_desolv <WEIGHT>   Weight for desolvation energy term
-      --w_air <WEIGHT>      Weight for AIR restraint energy term
-      --w_clash <WEIGHT>    Weight for the clash-count penalty term (0 to disable)
-  -h, --help                Print help
+  -r, --receptor <FILE[:CHAIN]>
+          Receptor mmCIF file, and the chain to read (for example 2oob.cif:A)
+  -l, --ligand <FILE[:CHAIN]>
+          Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)
+      --restraints <PAIRS>
+          Comma-separated restraint pairs receptor:ligand (optional)
+      --reference <FILE:REC_CHAIN:LIG_CHAIN>
+          Reference mmCIF complex for the DockQ metrics, with the chain of each partner (for example 2oob.cif:A:B)
+      --w_vdw <WEIGHT>
+          Weight for VDW energy term
+      --w_elec <WEIGHT>
+          Weight for electrostatic energy term
+      --w_desolv <WEIGHT>
+          Weight for desolvation energy term
+      --w_air <WEIGHT>
+          Weight for AIR restraint energy term
+      --w_clash <WEIGHT>
+          Weight for the clash-count penalty term (0 to disable)
+  -h, --help
+          Print help
 ```
 
 ```
 $ gdock restraints -h
 Generate restraints from interface contacts in a reference complex
 
-Usage: gdock restraints [OPTIONS] --receptor <FILE> --ligand <FILE>
+Usage: gdock restraints [OPTIONS] --receptor <FILE[:CHAIN]> --ligand <FILE[:CHAIN]>
 
 Options:
-  -r, --receptor <FILE>     Receptor PDB file
-  -l, --ligand <FILE>       Ligand PDB file
-      --cutoff <ANGSTROMS>  Distance cutoff for interface detection (default: 5.0)
-      --mode <MODE>         'ambig': cross-product OR-group per anchor (default); 'unambig': single closest partner per anchor [default: ambig] [possible values: ambig, unambig]
-  -h, --help                Print help
+  -r, --receptor <FILE[:CHAIN]>  Receptor mmCIF file, and the chain to read (for example 2oob.cif:A)
+  -l, --ligand <FILE[:CHAIN]>    Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)
+      --cutoff <ANGSTROMS>       Distance cutoff for interface detection (default: 5.0)
+      --mode <MODE>              'ambig': cross-product OR-group per anchor (default); 'unambig': single closest partner per anchor [default: ambig] [possible values: ambig, unambig]
+  -h, --help                     Print help
 ```
 
 ## Input Format
 
-### PDB Files
+### Structure files
 
-- **Receptor**: PDB file containing the receptor protein (single chain)
-- **Ligand**: PDB file containing the ligand protein (single chain)
-- **Reference** (optional): PDB file containing the native complex
+gdock reads mmCIF files (`.cif`), and gzip-compressed mmCIF files
+(`.cif.gz`). It reads the `atom_site` category, and uses the `auth_asym_id`
+and `auth_seq_id` values for the chain and the residue number. Only the first
+model of a file is read.
+
+Each structure argument has the form `FILE[:CHAIN]`:
+
+- **Receptor**: `--receptor 2oob.cif:A`
+- **Ligand**: `--ligand 2oob.cif:B`
+- **Reference** (optional): `--reference native.cif:A:B`. Give the chain of
+  each partner, the receptor chain first.
+
+The chain is the `auth_asym_id` value. Leave it out if the file has one chain.
+The two partners can come from one entry or from two entries:
+
+```bash
+gdock run --receptor 2oob.cif:A --ligand 2oob.cif:B --restraints 933:6
+gdock run --receptor 1abc.cif:A --ligand 2xyz.cif:H --restraints 933:6
+```
+
+gdock stops with an error, and prints the chains of the file, if the chain is
+not in it.
 
 ### Restraints
 
@@ -273,18 +296,60 @@ statement. gdock keeps only the pairs in which the two residues are active.
 
 ## Output
 
-- `model_X.pdb`: Cluster representatives (unless `--no-clust`)
-- `ranked_X.pdb`: Top 5 models ranked by score (unless `--no-clust`)
-- `metrics.tsv`: Tab-separated file with scores and metrics
-- `best_by_score.pdb`: Best model by score (only with `--no-clust`)
-- `best_by_dockq.pdb`: Best model by DockQ (only with `--no-clust` and `--reference`)
-- `sampling/gdock_N.pdb`: All unique poses sorted by fitness (only with `--sampling`)
-- `sampling/sampling.tsv`: Scores and energy components for sampling output
-- `epoch.tsv.gz`: Genes, score and energy components of each individual of
-  each generation (only with `--epoch`)
+A run writes one file, `output.cif`. It is an mmCIF file with the structures
+of the output decoys and with the full trace of the run. Molecular viewers
+such as [PyMOL](https://pymol.org/) or
+[ChimeraX](https://www.cgl.ucsf.edu/chimerax/) read the structures.
 
-Output structures can be visualized with molecular viewers such as
-[PyMOL](https://pymol.org/) or [ChimeraX](https://www.cgl.ucsf.edu/chimerax/).
+The file has these categories:
+
+| Category | Rows | Contents |
+|---|---|---|
+| `_entry` | 1 | The name of the data block |
+| `_audit_conform` | 1 | The dictionary that the file follows: ModelCIF (`mmcif_ma.dic`) v1.4.9 |
+| `_software` | 1 | The name and the version of gdock |
+| `_ma_software_group`, `_ma_software_parameter` | 1, 8 | The settings of the run: seed, population size, generations and weights |
+| `_ma_data` | one per dataset | The receptor, the ligand, the restraints, the reference and the decoys |
+| `_ma_protocol_step` | 2 | The docking step and the selection step |
+| `_gdock_run` | 1 | `restraint_pairs`, `generations_run`, `converged_early` and `debug` |
+| `_ma_model_list` | one per decoy | The models in `atom_site` |
+| `_ma_model_group`, `_ma_model_group_link`, `_ma_model_representative` | one per cluster | The clusters: rank, size, and the model that is the cluster centre |
+| `atom_site` | one model per decoy | The receptor and the docked ligand of each output decoy |
+| `_atom_type`, `_chem_comp`, `_entity`, `_struct_asym` | one per element, residue name, chain | The categories that `atom_site` points to |
+| `_ma_qa_metric`, `_ma_qa_metric_global` | one per metric, one per decoy and metric | The score, the energy terms and, with `--reference`, DockQ, iRMSD, L-RMSD and Fnat of each decoy |
+| `_gdock_model` | one per decoy | `model_num`, `score_rank` (in the whole Hall of Fame), and the link to `_gdock_individual` |
+| `_gdock_individual` | every individual of every generation | `generation`, `individual`, the six genes, the score, the energy terms, and the DockQ metrics |
+
+The output decoys are the cluster centres plus the five best decoys by score.
+Cluster `n` is `_ma_model_group` row `n`. Its `details` give its size, and
+`_ma_model_representative` names its centre. Model `n` in `atom_site` is row
+`n` of `_gdock_model`. Each model row links to
+its individual with `generation` and `individual`. The scores and the genes
+are only in `_gdock_individual`, so you read a model's score from the
+individual that has the same `generation` and `individual`.
+
+The file follows [ModelCIF](https://mmcif.wwpdb.org/dictionaries/mmcif_ma.dic/),
+the PDBx/mmCIF extension for computed models. The `_gdock_*` categories are
+gdock's own. No mmCIF dictionary defines them, so a validator reports their
+tags as unknown. The scores in `_ma_qa_metric_global` are copies of the values
+in `_gdock_individual`, so that ModelCIF readers find them. In `atom_site`,
+`label_asym_id` is the author chain, each chain is its own entity, and
+`label_seq_id` is `.`.
+
+A `.` value means that the item does not apply. A `?` value means that the value is not
+known, for example DockQ in a run without `--reference`.
+
+### Rebuild any decoy
+
+The six genes of a row rebuild its decoy from the input files. The steps, in
+this order:
+
+1. Put the centre of the ligand on the centre of the receptor.
+2. Rotate the ligand by `alpha`, `beta` and `gamma` around its centre.
+3. Move the ligand by `x`, `y` and `z`.
+
+The receptor does not move. So `output.cif` holds enough data to rebuild every
+individual of the run, not only the decoys that have coordinates in it.
 
 ## Algorithm
 
@@ -301,9 +366,11 @@ gdock uses:
 - **Clashes**: Number of atom pairs that are closer than the sum of their van
   der Waals radii
 - **Early Stopping**: Converges when no improvement for 50 generations
-- **Hall of Fame**: Keeps the unique poses of all generations. If two poses are
-  almost the same, it keeps the better one.
+- **Hall of Fame**: Keeps the unique decoys of all generations. If two decoys
+  are almost the same, it keeps the better one.
 - **Clustering**: FCC-based clustering of the Hall of Fame
+- **Output**: The cluster centres and the five best decoys by score go into
+  `output.cif`, with the trace of every individual of every generation
 
 ## Python
 
@@ -314,47 +381,44 @@ Python 3.11 or later.
 pip install gdock
 ```
 
-The functions take the contents of the PDB files as strings, not file paths.
+The functions take the contents of mmCIF files as strings, not file paths.
+If a text has more than one chain, give the chain with `receptor_chain` or
+`ligand_chain`.
 
 ```python
 import gdock
 
-receptor_pdb = open("receptor.pdb").read()
-ligand_pdb = open("ligand.pdb").read()
+complex_cif = open("2oob.cif").read()
+chains = {"receptor_chain": "A", "ligand_chain": "B"}
 
 # Score a receptor-ligand complex
-scores = gdock.score(receptor_pdb, ligand_pdb)
+scores = gdock.score(complex_cif, complex_cif, **chains)
 print(scores)  # {"vdw": ..., "elec": ..., "desolv": ..., "clash": ..., "total": ...}
 
 # Run the docking
 result = gdock.dock(
-    receptor_pdb,
-    ligand_pdb,
-    restraints=[(10, 20), (15, 25)],  # (receptor_resseq, ligand_resseq) pairs
+    complex_cif,
+    complex_cif,
+    **chains,
+    restraints=[(933, 6), (936, 8)],  # (receptor_resseq, ligand_resseq) pairs
 )
 print(f"Generations run: {result['generationsRun']}")
 print(f"Converged early: {result['convergedEarly']}")
 
 best = result["models"][0]
-print(f"Best fitness: {best['fitness']}")
-open("best.pdb", "w").write(best["pdb"])  # receptor + docked ligand
+print(f"Best score: {best['score']}")
+open("best.cif", "w").write(best["cif"])  # receptor + docked ligand
+open("output.cif", "w").write(result["output"])  # the same file as the CLI
 
 # Use a HADDOCK AIR file for the restraints
-result = gdock.dock(receptor_pdb, ligand_pdb, restraints="ambig.tbl")
-
-# Sampling mode: get a large pool of unique poses, sorted by fitness
-result = gdock.dock(
-    receptor_pdb,
-    ligand_pdb,
-    restraints=[(10, 20), (15, 25)],
-    sampling=500,
-)
+result = gdock.dock(complex_cif, complex_cif, **chains, restraints="ambig.tbl")
 ```
 
 ### `score`
 
 ```python
-score(receptor_pdb, ligand_pdb, w_vdw=0.4, w_elec=0.05, w_desolv=3.4, w_clash=1.0) -> dict
+score(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None,
+      w_vdw=0.4, w_elec=0.05, w_desolv=3.4, w_clash=1.0) -> dict
 ```
 
 Calculates the energy terms of a complex, without restraints. The result has
@@ -364,14 +428,15 @@ the keys `vdw`, `elec`, `desolv`, `clash` and `total`.
 
 ```python
 dock(
-    receptor_pdb,
-    ligand_pdb,
+    receptor_cif,
+    ligand_cif,
+    receptor_chain=None,
+    ligand_chain=None,
     restraints=None,
     max_generations=None,  # default: 250
     population_size=None,  # default: 150
     ncores=None,           # default: all available
     seed=None,             # default: 42
-    sampling=None,
     w_vdw=0.4,
     w_elec=0.05,
     w_desolv=3.4,
@@ -388,32 +453,55 @@ file. The result is:
 {
   "generationsRun": int,    # generations that the GA did
   "convergedEarly": bool,   # True if the GA stopped before max_generations
-  "models": [...],          # models ranked by fitness
-  "clusteredModels": [...]  # cluster centres ranked by fitness
+  "models": [...],          # the output decoys, best score first
+  "output": str             # the output.cif text, as the CLI writes it
 }
 ```
 
-Each model has the keys `rank`, `fitness`, `vdw`, `elec`, `desolv`, `air`,
-`clash`, `clusterSize` and `pdb`. `pdb` is the full complex (receptor and
-docked ligand).
+The models are the cluster centres and the five best decoys by score. Each
+model has these keys:
 
-With `sampling=N`, gdock keeps up to N unique poses and returns all of them in
-`models`. `clusteredModels` is then empty.
+- `model`: its model number in `output`
+- `scoreRank`: its rank by score in the Hall of Fame
+- `clusterRank`, `clusterSize`: its cluster, or `None` if it is not a cluster
+  centre
+- `generation`, `individual`: its row in `_gdock_individual`
+- `score`, `vdw`, `elec`, `desolv`, `air`, `clash`: the score and the energy
+  terms
+- `cif`: the mmCIF text of the full complex (receptor and docked ligand)
+
+In `output`, the inputs have the names `receptor` and `ligand`, because the
+functions get text, not files.
 
 ### Other functions
 
-- `generate_restraints(receptor_pdb, ligand_pdb, cutoff=5.0, mode="ambig")`:
+- `generate_restraints(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0, mode="ambig")`:
   Finds restraint pairs from the interface of a complex in the bound position.
   `mode` is `"ambig"` or `"unambig"`, as in the `restraints` subcommand. The
   result is valid input for `dock`.
 - `tbl_to_pairs(tbl)`: Converts the text of a HADDOCK AIR `.tbl` file into
   restraint pairs.
-- `contacts(receptor_pdb, ligand_pdb, cutoff=5.0)`: Returns the sorted list of
+- `contacts(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0)`: Returns the sorted list of
   the inter-chain contacts of a complex.
 - `cluster_contacts(contact_sets, fcc_cutoff=0.6, min_cluster_size=4)`:
   Clusters models by their fraction of common contacts (FCC). `contact_sets`
   has one result of `contacts` for each model. Each cluster has the keys
   `centerIdx`, `members` and `size`. The largest cluster is first.
+
+### Changes in version 3.0.0
+
+- All functions take mmCIF text, not PDB text. The arguments are now
+  `receptor_cif` and `ligand_cif`, with the new `receptor_chain` and
+  `ligand_chain`.
+- `dock`: `models` has the cluster centres and the five best decoys, in one
+  list. `clusteredModels` is removed: a cluster centre has `clusterRank` and
+  `clusterSize`.
+- `dock`: each model has `cif` in place of `pdb`, `score` in place of
+  `fitness`, `scoreRank` in place of `rank`, and the new keys `model`,
+  `clusterRank`, `generation` and `individual`.
+- `dock`: the result has the new key `output`, with the `output.cif` text.
+- `dock`: `sampling` is removed. `output` has every individual of every
+  generation.
 
 ### Changes from version 0.5.0
 
@@ -454,16 +542,20 @@ The package is written to `wasm/pkg/`.
 ### JavaScript usage
 
 ```ts
-import init, { run_docking, score_structures } from "./pkg/gdock_wasm.js";
+import init, { list_chains, run_docking, score_structures } from "./pkg/gdock_wasm.js";
 
 await init();
 
-const scores = score_structures(receptorPdb, ligandPdb, 0.4, 0.05, 3.4);
+// The functions take mmCIF text. Give the chain if a text has more than one.
+console.log(list_chains(complexCif)); // ["A", "B"]
+
+const scores = score_structures(complexCif, complexCif, "A", "B", 0.4, 0.05, 3.4);
 console.log(scores.total);
 
 const pairs = JSON.stringify([[933, 6], [936, 8]]);
-const result = run_docking(receptorPdb, ligandPdb, pairs);
-console.log(result.rankedPoses[0].ligandPdb);
+const result = run_docking(complexCif, complexCif, "A", "B", pairs);
+console.log(result.models[0].score);
+console.log(result.output); // the output.cif text
 ```
 
 `run_docking` blocks until the docking is complete. Call it from a Web Worker
@@ -472,40 +564,33 @@ to keep the page responsive.
 ### Functions
 
 The functions do the same work as the [Python](#python) functions. A
-parameter with `?` is optional.
+parameter with `?` is optional. Give `undefined` for a chain if the text has
+one chain.
 
 | Function | Python function |
 |---|---|
-| `score_structures(receptor_pdb, ligand_pdb, w_vdw, w_elec, w_desolv, w_clash?)` | `score` |
-| `run_docking(receptor_pdb, ligand_pdb, restraint_pairs_json, max_generations?, seed?, population_size?, sampling?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `dock` |
-| `generate_restraints(receptor_pdb, ligand_pdb, cutoff?, mode?)` | `generate_restraints` |
+| `score_structures(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, w_vdw, w_elec, w_desolv, w_clash?)` | `score` |
+| `run_docking(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `dock` |
+| `generate_restraints(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, cutoff?, mode?)` | `generate_restraints` |
 | `tbl_to_pairs(tbl)` | `tbl_to_pairs` |
-| `compute_contacts(receptor_pdb, ligand_pdb)` | `contacts` |
-| `cluster_from_contacts(contacts_json, fcc_cutoff?, min_cluster_size?)` | `cluster_contacts` |
+| `list_chains(cif)` | none |
+| `extract_chain(cif, chain?)` | none |
+| `list_residues(cif, chain?)` | none |
+
+`list_chains` gives the chains that have ATOM records. `extract_chain` gives
+the mmCIF text of one chain, for example for a viewer. `list_residues` gives
+the sorted residue numbers (`auth_seq_id`) of one chain.
 
 The differences from the Python functions are:
 
-- `restraint_pairs_json` and `contacts_json` are JSON strings, for example
-  `"[[10,5],[22,8]]"`. Use `"[]"` for a docking without restraints.
+- `restraint_pairs_json` is a JSON string, for example `"[[10,5],[22,8]]"`.
+  Use `"[]"` for a docking without restraints.
 - `max_generations` and `seed` are `BigInt` values, for example `250n`.
-- `compute_contacts` has a fixed cutoff of 5 Angstrom.
-- A pose has `ligandPdb`, the docked ligand without the receptor, and not
-  `pdb`.
+- Each model also has `ligandCif`, the docked ligand without the receptor.
+- There are no `contacts` and `cluster_contacts` functions.
 
-The result of `run_docking` is:
-
-```text
-{
-  "generationsRun": 100,
-  "convergedEarly": false,
-  "clusteredPoses": [...],  // cluster centres ranked by fitness
-  "rankedPoses": [...]      // poses ranked by fitness
-}
-```
-
-Each pose has the fields `rank`, `fitness`, `vdw`, `elec`, `desolv`, `air`,
-`clash`, `clusterSize` and `ligandPdb`. With `sampling`, `rankedPoses` has all
-the poses and `clusteredPoses` is empty.
+The result of `run_docking` has the same keys as the result of the Python
+`dock`: `generationsRun`, `convergedEarly`, `models` and `output`.
 
 ## Website
 
@@ -544,11 +629,11 @@ npm run preview      # serve dist/ locally to check prod build
 | `website/src/components/sections/Gdock.tsx` | Tabs of the in-browser tool |
 | `website/src/components/sections/gdock/ScoreJob.tsx` | Score tab |
 | `website/src/components/sections/gdock/DockJob.tsx` | Dock tab, `.gdock` save/restore |
-| `website/src/components/sections/gdock/CapriJob.tsx` | CAPRI tab, `.gdock` save/restore |
+| `website/src/components/sections/gdock/StructureUpload.tsx` | mmCIF upload card with the chain picker |
 | `website/src/hooks/useGdockWasm.ts` | Typed wrappers of the WASM functions; `runDocking()` starts the worker |
 | `website/src/docking.worker.ts` | Web Worker that calls WASM `run_docking` |
 | `website/src/components/MolstarViewer.tsx` | Mol* v5 viewer (all panels hidden) |
-| `website/src/components/DockResultCard.tsx` | Per-pose card with 3D viewer |
+| `website/src/components/DockResultCard.tsx` | Per-decoy card with 3D viewer |
 
 ### `.gdock` file format
 
@@ -556,26 +641,23 @@ The Dock tab saves a job as gzip-compressed JSON (`fflate.gzipSync`):
 
 ```text
 {
-  "version": 1,
-  "receptorPdb": "...",
-  "ligandPdb": "...",
+  "version": 2,
+  "receptor": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "A" },
+  "ligand": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "B" },
   "restraintPairs": [[933, 6], [936, 8]],
   "result": {
     "generationsRun": 66,
     "convergedEarly": true,
     "executionTimeMs": 14300,
-    "clusteredPoses": [...],
-    "rankedPoses": [...]
+    "models": [...],
+    "output": "data_gdock ..."
   }
 }
 ```
 
 The filename is `gdock_<8hexchars>.gdock`. The hex characters are a djb2 hash
-of receptor + ligand + restraint pairs.
-
-The CAPRI tab saves a different payload in the same container. It has
-`"type": "capri"` and the fields `ensemblePdb`, `chainRoles`, `results`,
-`subForm` and `selectedIndices`. The filename is `capri_T<target>.gdock`.
+of receptor + ligand + restraint pairs. Version 1 files had PDB input. The
+Dock tab does not load them.
 
 ### Deployment
 

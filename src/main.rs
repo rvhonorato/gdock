@@ -1,8 +1,9 @@
-use gdock::commands;
+use gdock::commands::{self, or_exit};
 use gdock::constants;
 use gdock::constants::{
     DEFAULT_W_AIR, DEFAULT_W_CLASH, DEFAULT_W_DESOLV, DEFAULT_W_ELEC, DEFAULT_W_VDW,
 };
+use gdock::input;
 
 use clap::Command;
 use std::fs::File;
@@ -52,6 +53,13 @@ fn parse_restraints_file(restraints_file_path: &str) -> Result<Vec<(i32, i32)>, 
     parse_restraints(&contents)
 }
 
+fn required_input(matches: &clap::ArgMatches, name: &str) -> input::Input {
+    matches
+        .get_one::<input::Input>(name)
+        .expect("clap requires this argument")
+        .clone()
+}
+
 fn main() {
     const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -59,16 +67,27 @@ fn main() {
     let receptor_arg = clap::Arg::new("receptor")
         .long("receptor")
         .short('r')
-        .value_name("FILE")
-        .help("Receptor PDB file")
+        .value_name("FILE[:CHAIN]")
+        .help("Receptor mmCIF file, and the chain to read (for example 2oob.cif:A)")
+        .value_parser(input::parse_input)
         .required(true);
 
     let ligand_arg = clap::Arg::new("ligand")
         .long("ligand")
         .short('l')
-        .value_name("FILE")
-        .help("Ligand PDB file")
+        .value_name("FILE[:CHAIN]")
+        .help("Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)")
+        .value_parser(input::parse_input)
         .required(true);
+
+    let reference_arg = clap::Arg::new("reference")
+        .long("reference")
+        .value_name("FILE:REC_CHAIN:LIG_CHAIN")
+        .value_parser(input::parse_reference)
+        .help(
+            "Reference mmCIF complex for the DockQ metrics, with the \
+             chain of each partner (for example 2oob.cif:A:B)",
+        );
 
     // Weight arguments (shared by run and score)
     let weight_args = [
@@ -116,12 +135,7 @@ fn main() {
                         .help("Comma-separated restraint pairs receptor:ligand (e.g., 10:45,15:50)")
                         .required(true),
                 )
-                .arg(
-                    clap::Arg::new("reference")
-                        .long("reference")
-                        .value_name("FILE")
-                        .help("Reference PDB file for DockQ calculation"),
-                )
+                .arg(reference_arg.clone())
                 .arg(
                     clap::Arg::new("debug")
                         .long("debug")
@@ -133,13 +147,7 @@ fn main() {
                         .long("output-dir")
                         .short('o')
                         .value_name("DIR")
-                        .help("Output directory for results (default: current directory)"),
-                )
-                .arg(
-                    clap::Arg::new("no-clust")
-                        .long("no-clust")
-                        .help("Disable clustering, output best_by_score and best_by_dockq only")
-                        .action(clap::ArgAction::SetTrue),
+                        .help("Directory for output.cif (default: current directory)"),
                 )
                 .arg(
                     clap::Arg::new("nproc")
@@ -148,19 +156,6 @@ fn main() {
                         .value_name("NUM")
                         .help("Number of processors to use (default: total - 2)")
                         .value_parser(clap::value_parser!(usize)),
-                )
-                .arg(
-                    clap::Arg::new("sampling")
-                        .long("sampling")
-                        .value_name("NUM")
-                        .help("Collect up to NUM unique poses sorted by fitness into sampling/")
-                        .value_parser(clap::value_parser!(usize)),
-                )
-                .arg(
-                    clap::Arg::new("epoch")
-                        .long("epoch")
-                        .help("Write the full per-generation, per-individual trace to epoch.tsv.gz")
-                        .action(clap::ArgAction::SetTrue),
                 )
                 .args(weight_args.clone()),
         )
@@ -175,12 +170,7 @@ fn main() {
                         .value_name("PAIRS")
                         .help("Comma-separated restraint pairs receptor:ligand (optional)"),
                 )
-                .arg(
-                    clap::Arg::new("reference")
-                        .long("reference")
-                        .value_name("FILE")
-                        .help("Reference PDB file for DockQ calculation"),
-                )
+                .arg(reference_arg.clone())
                 .args(weight_args),
         )
         .subcommand(
@@ -240,13 +230,13 @@ fn main() {
                     .unwrap_or_else(|e| eprintln!("Warning: could not set thread pool: {}", e));
             }
 
-            let receptor_file = sub_m.get_one::<String>("receptor").unwrap().clone();
-            let ligand_file = sub_m.get_one::<String>("ligand").unwrap().clone();
-            let reference_file = sub_m.get_one::<String>("reference").cloned();
+            let receptor = required_input(sub_m, "receptor");
+            let ligand = required_input(sub_m, "ligand");
+            let reference = sub_m.get_one::<input::Reference>("reference").cloned();
             let debug_mode = sub_m.get_flag("debug");
 
             // Validate debug mode
-            if debug_mode && reference_file.is_none() {
+            if debug_mode && reference.is_none() {
                 eprintln!("Error: --debug requires --reference to be specified");
                 std::process::exit(1);
             }
@@ -255,15 +245,9 @@ fn main() {
             let restraint_pairs = if restraints_arg.ends_with(".tbl") {
                 commands::restraints::tbl_to_pairs(restraints_arg)
             } else if std::path::Path::new(restraints_arg).is_file() {
-                parse_restraints_file(restraints_arg).unwrap_or_else(|e| {
-                    eprintln!("Error: {}", e);
-                    std::process::exit(1);
-                })
+                or_exit(parse_restraints_file(restraints_arg))
             } else {
-                parse_restraints(restraints_arg).unwrap_or_else(|e| {
-                    eprintln!("Error: {}", e);
-                    std::process::exit(1);
-                })
+                or_exit(parse_restraints(restraints_arg))
             };
 
             let weights = constants::EnergyWeights::new(
@@ -290,27 +274,21 @@ fn main() {
             );
 
             let output_dir = sub_m.get_one::<String>("output-dir").cloned();
-            let no_clustering = sub_m.get_flag("no-clust");
-            let sampling = sub_m.get_one::<usize>("sampling").copied();
-            let epoch = sub_m.get_flag("epoch");
 
             commands::run::run(commands::run::RunConfig {
-                receptor_file,
-                ligand_file,
+                receptor,
+                ligand,
                 restraint_pairs,
-                reference_file,
+                reference,
                 weights,
                 debug_mode,
                 output_dir,
-                no_clustering,
-                sampling,
-                epoch,
             });
         }
         Some(("score", sub_m)) => {
-            let receptor_file = sub_m.get_one::<String>("receptor").unwrap().clone();
-            let ligand_file = sub_m.get_one::<String>("ligand").unwrap().clone();
-            let reference_file = sub_m.get_one::<String>("reference").cloned();
+            let receptor = required_input(sub_m, "receptor");
+            let ligand = required_input(sub_m, "ligand");
+            let reference = sub_m.get_one::<input::Reference>("reference").cloned();
 
             let restraint_pairs = sub_m.get_one::<String>("restraints").map(|s| {
                 let result = if std::path::Path::new(s).is_file() {
@@ -318,10 +296,7 @@ fn main() {
                 } else {
                     parse_restraints(s)
                 };
-                result.unwrap_or_else(|e| {
-                    eprintln!("Error: {}", e);
-                    std::process::exit(1);
-                })
+                or_exit(result)
             });
 
             let weights = constants::EnergyWeights::new(
@@ -347,27 +322,17 @@ fn main() {
                     .unwrap_or(DEFAULT_W_CLASH),
             );
 
-            commands::score::score(
-                receptor_file,
-                ligand_file,
-                restraint_pairs,
-                reference_file,
-                weights,
-            );
+            commands::score::score(receptor, ligand, restraint_pairs, reference, weights);
         }
         Some(("restraints", sub_m)) => {
-            let receptor_file = sub_m.get_one::<String>("receptor").unwrap().clone();
-            let ligand_file = sub_m.get_one::<String>("ligand").unwrap().clone();
+            let receptor = required_input(sub_m, "receptor");
+            let ligand = required_input(sub_m, "ligand");
             let cutoff = sub_m.get_one::<f64>("cutoff").copied().unwrap_or(5.0);
             let mode = sub_m.get_one::<String>("mode").unwrap().as_str();
             if mode == "unambig" {
-                commands::restraints::generate_restraints_unambig(
-                    receptor_file,
-                    ligand_file,
-                    cutoff,
-                );
+                commands::restraints::generate_restraints_unambig(receptor, ligand, cutoff);
             } else {
-                commands::restraints::generate_restraints(receptor_file, ligand_file, cutoff);
+                commands::restraints::generate_restraints(receptor, ligand, cutoff);
             }
         }
         _ => unreachable!("subcommand_required prevents this"),

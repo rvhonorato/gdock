@@ -3,8 +3,10 @@
 from typing import Optional, Union
 
 def score(
-    receptor_pdb: str,
-    ligand_pdb: str,
+    receptor_cif: str,
+    ligand_cif: str,
+    receptor_chain: Optional[str] = None,
+    ligand_chain: Optional[str] = None,
     w_vdw: float = 0.4,
     w_elec: float = 0.05,
     w_desolv: float = 3.4,
@@ -12,19 +14,22 @@ def score(
 ) -> dict[str, float]:
     """Score a receptor-ligand complex.
 
+    The inputs are mmCIF text. Give a chain if the text has more than one.
+
     Returns:
         dict with keys: vdw, elec, desolv, clash, total
     """
 
 def dock(
-    receptor_pdb: str,
-    ligand_pdb: str,
+    receptor_cif: str,
+    ligand_cif: str,
+    receptor_chain: Optional[str] = None,
+    ligand_chain: Optional[str] = None,
     restraints: Optional[Union[list[tuple[int, int]], str]] = None,
     max_generations: Optional[int] = None,
     population_size: Optional[int] = None,
     ncores: Optional[int] = None,
     seed: Optional[int] = None,
-    sampling: Optional[int] = None,
     w_vdw: float = 0.4,
     w_elec: float = 0.05,
     w_desolv: float = 3.4,
@@ -34,34 +39,41 @@ def dock(
     """Run the genetic algorithm docking pipeline.
 
     Args:
-        receptor_pdb: PDB string of the receptor
-        ligand_pdb: PDB string of the ligand
+        receptor_cif: mmCIF text of the receptor
+        ligand_cif: mmCIF text of the ligand
+        receptor_chain: chain of the receptor; needed if the text has more
+                        than one chain
+        ligand_chain: chain of the ligand; needed if the text has more than
+                      one chain
         restraints: A list of (receptor_resseq, ligand_resseq) pairs, or the
                     path of a HADDOCK AIR .tbl file.
         max_generations: Maximum number of GA generations (default: 250)
         population_size: Number of individuals in the GA population (default: 150)
         ncores: Number of CPU threads (default: all available)
         seed: Random seed for reproducibility (default: 42)
-        sampling: If set, keep up to this many unique poses and return all of
-                  them in `models`, sorted by fitness, without clustering.
         w_vdw, w_elec, w_desolv, w_air, w_clash: Weights of the energy terms
-                  in the fitness. The defaults are the CLI defaults.
+                  in the score. The defaults are the CLI defaults.
 
     Returns:
         dict with keys:
             - generationsRun: number of generations executed
             - convergedEarly: True if the GA stopped before max_generations
-            - models: models ranked by fitness
-            - clusteredModels: cluster centres ranked by fitness (empty in
-              sampling mode)
+            - models: the output decoys (the cluster centres and the five
+              best by score), best score first
+            - output: the output.cif text, as the CLI `run` writes it
 
-        Each model has rank, fitness, vdw, elec, desolv, air, clash,
-        clusterSize, pdb.
+        Each model has model (its model number in `output`), scoreRank,
+        clusterRank and clusterSize (None if it is not a cluster centre),
+        generation and individual (its row in `_gdock_individual`), score,
+        vdw, elec, desolv, air, clash, and cif (the mmCIF text of the
+        receptor and the docked ligand).
     """
 
 def generate_restraints(
-    receptor_pdb: str,
-    ligand_pdb: str,
+    receptor_cif: str,
+    ligand_cif: str,
+    receptor_chain: Optional[str] = None,
+    ligand_chain: Optional[str] = None,
     cutoff: float = 5.0,
     mode: str = "ambig",
 ) -> list[tuple[int, int]]:
@@ -74,7 +86,13 @@ def generate_restraints(
 def tbl_to_pairs(tbl: str) -> list[tuple[int, int]]:
     """Parse the text of a HADDOCK AIR .tbl file into restraint pairs."""
 
-def contacts(receptor_pdb: str, ligand_pdb: str, cutoff: float = 5.0) -> list[str]:
+def contacts(
+    receptor_cif: str,
+    ligand_cif: str,
+    receptor_chain: Optional[str] = None,
+    ligand_chain: Optional[str] = None,
+    cutoff: float = 5.0,
+) -> list[str]:
     """Compute the sorted inter-chain contacts of a receptor-ligand complex."""
 
 def cluster_contacts(

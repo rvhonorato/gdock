@@ -10,8 +10,8 @@ import { OrderedSet } from "molstar/lib/mol-data/int";
 import "molstar/build/viewer/molstar.css";
 
 interface Props {
-  receptorPdb: string | null;
-  ligandPdb: string | null;
+  receptorCif: string | null;
+  ligandCif: string | null;
   height?: number;
   restraintPairs?: [number, number][];
 }
@@ -109,7 +109,7 @@ async function addRestraintLines(
   }
 }
 
-export function MolstarViewer({ receptorPdb, ligandPdb, height = 480, restraintPairs }: Props) {
+export function MolstarViewer({ receptorCif, ligandCif, height = 480, restraintPairs }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const pluginRef = useRef<PluginContext | null>(null);
   const [ready, setReady] = useState(false);
@@ -171,11 +171,11 @@ export function MolstarViewer({ receptorPdb, ligandPdb, height = 480, restraintP
     };
   }, [visible]);
 
-  // Reload structures whenever PDB strings or plugin readiness change
+  // Reload structures whenever the mmCIF texts or plugin readiness change
   useEffect(() => {
     const plugin = pluginRef.current;
     if (!ready || !plugin) return;
-    if (!receptorPdb && !ligandPdb) return;
+    if (!receptorCif && !ligandCif) return;
 
     // Capture restraint data at effect time (they don't change after docking)
     const pairs = restraintPairs ?? [];
@@ -185,15 +185,15 @@ export function MolstarViewer({ receptorPdb, ligandPdb, height = 480, restraintP
     async function load() {
       await plugin!.clear();
 
-      if (receptorPdb) {
-        const data = await plugin!.builders.data.rawData({ data: receptorPdb, label: "Receptor" });
-        const traj = await plugin!.builders.structure.parseTrajectory(data, "pdb");
+      if (receptorCif) {
+        const data = await plugin!.builders.data.rawData({ data: receptorCif, label: "Receptor" });
+        const traj = await plugin!.builders.structure.parseTrajectory(data, "mmcif");
         await plugin!.builders.structure.hierarchy.applyPreset(traj, "default");
       }
 
-      if (ligandPdb) {
-        const data = await plugin!.builders.data.rawData({ data: ligandPdb, label: "Ligand" });
-        const traj = await plugin!.builders.structure.parseTrajectory(data, "pdb");
+      if (ligandCif) {
+        const data = await plugin!.builders.data.rawData({ data: ligandCif, label: "Ligand" });
+        const traj = await plugin!.builders.structure.parseTrajectory(data, "mmcif");
         await plugin!.builders.structure.hierarchy.applyPreset(traj, "default");
       }
 
@@ -208,7 +208,7 @@ export function MolstarViewer({ receptorPdb, ligandPdb, height = 480, restraintP
 
     load();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, receptorPdb, ligandPdb]); // restraintPairs intentionally omitted — fixed at load time
+  }, [ready, receptorCif, ligandCif]); // restraintPairs intentionally omitted — fixed at load time
 
   return (
     <div

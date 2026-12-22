@@ -8,22 +8,24 @@ function RunCommand() {
         Run the full genetic algorithm docking between a receptor and ligand.
       </p>
       <CodeBlock
-        code={`gdock run [OPTIONS] --receptor <FILE> --ligand <FILE> --restraints <PAIRS>
+        code={`gdock run [OPTIONS] --receptor <FILE[:CHAIN]> --ligand <FILE[:CHAIN]> --restraints <PAIRS>
 
 Required:
-  -r, --receptor <FILE>       Receptor PDB file (single chain)
-  -l, --ligand <FILE>         Ligand PDB file (single chain)
-  --restraints <PAIRS>        Residue pairs, e.g. 933:6,936:8,940:42
+  -r, --receptor <FILE[:CHAIN]>  Receptor mmCIF file and chain, e.g. 2oob.cif:A
+  -l, --ligand <FILE[:CHAIN]>    Ligand mmCIF file and chain, e.g. 2oob.cif:B
+  --restraints <PAIRS>           Residue pairs, e.g. 933:6,936:8,940:42
 
 Options:
-  -o, --output-dir <DIR>      Output directory (default: current)
+  -o, --output-dir <DIR>      Directory for output.cif (default: current)
   -n, --nproc <NUM>           Number of processors (default: total - 2)
-  --reference <FILE>          Reference structure for DockQ calculation
-  --no-clust                  Disable clustering
+  --reference <FILE:REC_CHAIN:LIG_CHAIN>
+                              Reference mmCIF complex for the DockQ metrics
+  --debug                     Use DockQ as fitness (requires --reference)
   --w_vdw <WEIGHT>            VDW energy weight
   --w_elec <WEIGHT>           Electrostatics weight
   --w_desolv <WEIGHT>         Desolvation weight
   --w_air <WEIGHT>            Restraints weight
+  --w_clash <WEIGHT>          Clash penalty weight (0 to disable)
   -h, --help                  Print help`}
         language="bash"
       />
@@ -31,10 +33,10 @@ Options:
         <h3 className="font-medium text-slate-900 dark:text-slate-100 mb-2">Example</h3>
         <CodeBlock
           code={`gdock run \\
-  --receptor data/2oob_A.pdb \\
-  --ligand data/2oob_B.pdb \\
+  --receptor 2oob.cif:A \\
+  --ligand 2oob.cif:B \\
   --restraints 933:6,936:8,940:42,941:44,946:45,950:46 \\
-  --reference data/2oob.pdb \\
+  --reference 2oob.cif:A:B \\
   --output-dir results/`}
           language="bash"
         />
@@ -50,14 +52,18 @@ function ScoreCommand() {
         Calculate energy components for a given receptor-ligand configuration without running the genetic algorithm.
       </p>
       <CodeBlock
-        code={`gdock score --receptor <FILE> --ligand <FILE> --restraints <PAIRS>
+        code={`gdock score [OPTIONS] --receptor <FILE[:CHAIN]> --ligand <FILE[:CHAIN]>
 
 Required:
-  -r, --receptor <FILE>       Receptor PDB file
-  -l, --ligand <FILE>         Ligand PDB file
-  --restraints <PAIRS>        Residue pairs
+  -r, --receptor <FILE[:CHAIN]>  Receptor mmCIF file and chain
+  -l, --ligand <FILE[:CHAIN]>    Ligand mmCIF file and chain
 
 Options:
+  --restraints <PAIRS>        Residue pairs
+  --reference <FILE:REC_CHAIN:LIG_CHAIN>
+                              Reference mmCIF complex for the DockQ metrics
+  --w_vdw, --w_elec, --w_desolv, --w_air, --w_clash <WEIGHT>
+                              Energy weights, as in run
   -h, --help                  Print help`}
         language="bash"
       />
@@ -65,8 +71,8 @@ Options:
         <h3 className="font-medium text-slate-900 dark:text-slate-100 mb-2">Example</h3>
         <CodeBlock
           code={`gdock score \\
-  --receptor receptor.pdb \\
-  --ligand ligand.pdb \\
+  --receptor receptor.cif:A \\
+  --ligand ligand.cif:B \\
   --restraints 933:6,936:8,940:42`}
           language="bash"
         />
@@ -74,7 +80,7 @@ Options:
       <div className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-4">
         <h3 className="font-medium text-slate-900 dark:text-slate-100 mb-2">Output</h3>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Returns the total energy score and individual contributions: VDW, electrostatics, desolvation, and AIR restraints.
+          Returns the total energy score and individual contributions: VDW, electrostatics, desolvation, clashes and, with restraints, AIR.
         </p>
       </div>
     </div>
@@ -88,14 +94,15 @@ function RestraintsCommand() {
         Generate restraints from interface contacts in a native complex structure. Useful for benchmarking or when interface residues are known experimentally.
       </p>
       <CodeBlock
-        code={`gdock restraints --receptor <FILE> --ligand <FILE> [OPTIONS]
+        code={`gdock restraints [OPTIONS] --receptor <FILE[:CHAIN]> --ligand <FILE[:CHAIN]>
 
 Required:
-  -r, --receptor <FILE>       Receptor PDB file (reference)
-  -l, --ligand <FILE>         Ligand PDB file (reference)
+  -r, --receptor <FILE[:CHAIN]>  Receptor mmCIF file and chain (native complex)
+  -l, --ligand <FILE[:CHAIN]>    Ligand mmCIF file and chain (native complex)
 
 Options:
-  -c, --cutoff <DIST>         Distance cutoff in Angstroms (default: 5.0)
+  --cutoff <ANGSTROMS>        Distance cutoff (default: 5.0)
+  --mode <MODE>               ambig (default) or unambig
   -h, --help                  Print help`}
         language="bash"
       />
@@ -103,8 +110,8 @@ Options:
         <h3 className="font-medium text-slate-900 dark:text-slate-100 mb-2">Example</h3>
         <CodeBlock
           code={`gdock restraints \\
-  --receptor receptor_ref.pdb \\
-  --ligand ligand_ref.pdb \\
+  --receptor native.cif:A \\
+  --ligand native.cif:B \\
   --cutoff 5.0`}
           language="bash"
         />

@@ -1,30 +1,25 @@
 import { useEffect, useState } from "react";
-import { scoreStructures, type ScoreOutput } from "../../../hooks/useGdockWasm";
+import {
+  scoreStructures,
+  useChainCif,
+  type ScoreOutput,
+  type Structure,
+} from "../../../hooks/useGdockWasm";
 import { MolstarViewer } from "../../LazyMolstarViewer";
-import { readFileAsTextChunked } from "./utils";
+import { StructureUpload } from "./StructureUpload";
 
 export function ScoreJob() {
-  const [receptorText, setReceptorText] = useState<string | null>(null);
-  const [receptorName, setReceptorName] = useState<string | null>(null);
-  const [ligandText, setLigandText] = useState<string | null>(null);
-  const [ligandName, setLigandName] = useState<string | null>(null);
+  const [receptor, setReceptor] = useState<Structure | null>(null);
+  const [ligand, setLigand] = useState<Structure | null>(null);
+  const receptorCif = useChainCif(receptor);
+  const ligandCif = useChainCif(ligand);
 
   const [result, setResult] = useState<ScoreOutput | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  async function handleFileChange(
-    file: File | null,
-    setText: (v: string | null) => void,
-    setName: (v: string | null) => void,
-  ) {
-    if (!file) { setText(null); setName(null); return; }
-    setName(file.name);
-    setText(await readFileAsTextChunked(file));
-  }
-
   useEffect(() => {
-    if (!receptorText || !ligandText) return;
+    if (!receptor?.chain || !ligand?.chain) return;
     let cancelled = false;
 
     async function run() {
@@ -32,7 +27,7 @@ export function ScoreJob() {
       setResult(null);
       setLoading(true);
       try {
-        const scores = await scoreStructures(receptorText!, ligandText!);
+        const scores = await scoreStructures(receptor!, ligand!);
         if (!cancelled) setResult(scores);
       } catch (e) {
         if (!cancelled) setError(String(e));
@@ -43,71 +38,26 @@ export function ScoreJob() {
 
     run();
     return () => { cancelled = true; };
-  }, [receptorText, ligandText]);
+  }, [receptor, ligand]);
 
-  const hasAnyStructure = !!(receptorText || ligandText);
+  const hasAnyStructure = !!(receptorCif || ligandCif);
 
   return (
     <div>
       <p className="text-slate-600 dark:text-slate-400 mb-6">
-        Upload a receptor and ligand PDB to visualise the complex and compute
-        VDW, electrostatic and desolvation energies instantly.
+        Upload a receptor and ligand mmCIF file to visualise the complex and
+        compute VDW, electrostatic and desolvation energies instantly. If a
+        file has more than one chain, choose the chain.
       </p>
 
       <div className="grid sm:grid-cols-2 gap-4 mb-6">
-        {(
-          [
-            { label: "Receptor", name: receptorName, setter: setReceptorText, nameSetter: setReceptorName },
-            { label: "Ligand", name: ligandName, setter: setLigandText, nameSetter: setLigandName },
-          ] as const
-        ).map(({ label, name, setter, nameSetter }) => (
-          <label
-            key={label}
-            className={`
-              group relative flex flex-col items-center justify-center gap-2
-              rounded-xl border-2 border-dashed px-4 py-4 cursor-pointer
-              transition-colors
-              ${name
-                ? "border-emerald-500 bg-emerald-500/5 dark:bg-emerald-500/10"
-                : "border-slate-300 dark:border-slate-600 hover:border-accent-400 dark:hover:border-accent-400 bg-white dark:bg-slate-900/40"
-              }
-            `}
-          >
-            <input
-              type="file"
-              accept=".pdb"
-              className="absolute inset-0 opacity-0 cursor-pointer"
-              onChange={(e) =>
-                handleFileChange(e.target.files?.[0] ?? null, setter, nameSetter)
-              }
-            />
-
-            {name ? (
-              <>
-                <svg className="w-5 h-7 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">{label}</span>
-                <span className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-full px-2">{name}</span>
-              </>
-            ) : (
-              <>
-                <svg className="w-7 h-7 text-slate-400 group-hover:text-accent-400 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                    d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-                </svg>
-                <span className="text-sm font-medium text-slate-600 dark:text-slate-300 group-hover:text-accent-500 transition-colors">{label}</span>
-                <span className="text-xs text-slate-400 dark:text-slate-500">.pdb file</span>
-              </>
-            )}
-          </label>
-        ))}
+        <StructureUpload label="Receptor" structure={receptor} onChange={setReceptor} onError={setError} />
+        <StructureUpload label="Ligand" structure={ligand} onChange={setLigand} onError={setError} />
       </div>
 
       {hasAnyStructure && (
         <div className="mb-6">
-          <MolstarViewer receptorPdb={receptorText} ligandPdb={ligandText} />
+          <MolstarViewer receptorCif={receptorCif} ligandCif={ligandCif} />
         </div>
       )}
 

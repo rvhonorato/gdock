@@ -1,118 +1,70 @@
-import { useMemo, useRef, useState } from "react";
-import { zipSync, strToU8, gzipSync, gunzipSync } from "fflate";
-import { runDocking, type DockingOutput } from "../../../hooks/useGdockWasm";
+import { useRef, useState } from "react";
+import { gzipSync, gunzipSync } from "fflate";
+import {
+  runDocking,
+  useChainCif,
+  useResidues,
+  type DockingOutput,
+  type Structure,
+} from "../../../hooks/useGdockWasm";
 import { DockResultCard } from "../../DockResultCard";
+import { StructureUpload } from "./StructureUpload";
 import { Th } from "./Th";
-import { readFileAsArrayBufferChunked } from "./utils";
-
-function parsePdbResidues(pdb: string): number[] {
-  const seen = new Set<number>();
-  for (const line of pdb.split('\n')) {
-    if (!line.startsWith('ATOM') && !line.startsWith('HETATM')) continue;
-    const resno = parseInt(line.slice(22, 26).trim(), 10);
-    if (!isNaN(resno)) seen.add(resno);
-  }
-  return Array.from(seen).sort((a, b) => a - b);
-}
+import { downloadText, readFileAsArrayBufferChunked } from "./utils";
 
 type DockState = 'idle' | 'running' | 'done' | 'error';
 
+/** The version of the saved .gdock files. Version 1 had PDB input. */
+const JOB_VERSION = 2;
+
 export function DockJob() {
-  const [receptorText, setReceptorText] = useState<string | null>(null);
-  const [receptorName, setReceptorName] = useState<string | null>(null);
-  const [ligandText, setLigandText] = useState<string | null>(null);
-  const [ligandName, setLigandName] = useState<string | null>(null);
+  const [receptor, setReceptor] = useState<Structure | null>(null);
+  const [ligand, setLigand] = useState<Structure | null>(null);
   const [pairs, setPairs] = useState<[number, number][]>([]);
   const [selectedRec, setSelectedRec] = useState<number | ''>('');
   const [selectedLig, setSelectedLig] = useState<number | ''>('');
 
-  const recResidueList = useMemo(() => receptorText ? parsePdbResidues(receptorText) : [], [receptorText]);
-  const ligResidueList = useMemo(() => ligandText ? parsePdbResidues(ligandText) : [], [ligandText]);
+  const recResidueList = useResidues(receptor);
+  const ligResidueList = useResidues(ligand);
+  const receptorCif = useChainCif(receptor);
 
   const [state, setState] = useState<DockState>('idle');
   const [result, setResult] = useState<DockingOutput | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
-  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set(['m-1']));
+  const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set([1]));
 
   const abortRef = useRef(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef(0);
 
-  async function handleFileChange(
-    file: File | null,
-    setText: (v: string | null) => void,
-    setName: (v: string | null) => void,
-  ) {
-    if (!file) { setText(null); setName(null); return; }
-    setName(file.name);
-    const text = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = (e) => resolve(e.target?.result as string);
-      reader.onerror = reject;
-      reader.readAsText(file);
-    });
-    setText(text);
-  }
-
-  function handleDownloadAll() {
-    if (!result) return;
-
-    const files: Record<string, Uint8Array> = {};
-
-    for (const pose of result.clusteredPoses) {
-      const complex = [receptorText, pose.ligandPdb].filter(Boolean).join('\n');
-      files[`model_${pose.rank}.pdb`] = strToU8(complex);
-    }
-
-    for (const pose of result.rankedPoses) {
-      const complex = [receptorText, pose.ligandPdb].filter(Boolean).join('\n');
-      files[`ranked_${pose.rank}.pdb`] = strToU8(complex);
-    }
-
-    const header = 'file\trank\tfitness\tvdw\telec\tdesolv\tair\tcluster_size';
-    const clusterRows = result.clusteredPoses.map(p =>
-      `model_${p.rank}.pdb\t${p.rank}\t${p.fitness.toFixed(4)}\t${p.vdw.toFixed(4)}\t${p.elec.toFixed(4)}\t${p.desolv.toFixed(4)}\t${p.air.toFixed(4)}\t${p.clusterSize}`
-    );
-    const rankedRows = result.rankedPoses.map(p =>
-      `ranked_${p.rank}.pdb\t${p.rank}\t${p.fitness.toFixed(4)}\t${p.vdw.toFixed(4)}\t${p.elec.toFixed(4)}\t${p.desolv.toFixed(4)}\t${p.air.toFixed(4)}\t-`
-    );
-    files['metrics.tsv'] = strToU8([header, ...clusterRows, ...rankedRows].join('\n'));
-
-    const zip = zipSync(files);
-    const blob = new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'gdock_results.zip';
-    a.click();
-    URL.revokeObjectURL(url);
+  function showError(message: string) {
+    setError(message);
+    setState('error');
   }
 
   function handleReset() {
-    setReceptorText(null);
-    setReceptorName(null);
-    setLigandText(null);
-    setLigandName(null);
+    setReceptor(null);
+    setLigand(null);
     setPairs([]);
     setSelectedRec('');
     setSelectedLig('');
     setResult(null);
     setError(null);
     setState('idle');
-    setExpandedRows(new Set(['m-1']));
+    setExpandedRows(new Set([1]));
     document.getElementById('gdock')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function handleSaveJob() {
-    if (!result || !receptorText) return;
-    const payload = JSON.stringify({ version: 1, receptorPdb: receptorText, ligandPdb: ligandText, restraintPairs: pairs, result });
+    if (!result || !receptor || !ligand) return;
+    const payload = JSON.stringify({ version: JOB_VERSION, receptor, ligand, restraintPairs: pairs, result });
     const compressed = gzipSync(new TextEncoder().encode(payload));
     const blob = new Blob([compressed.buffer as ArrayBuffer], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const seed = receptorText + (ligandText ?? '') + JSON.stringify(pairs);
+    const seed = receptor.text + ligand.text + JSON.stringify(pairs);
     let h = 5381;
     for (let i = 0; i < seed.length; i++) h = (((h << 5) + h) ^ seed.charCodeAt(i)) >>> 0;
     const hash = h.toString(16).padStart(8, '0');
@@ -126,35 +78,30 @@ export function DockJob() {
       const buffer = await readFileAsArrayBufferChunked(file);
       const decompressed = gunzipSync(new Uint8Array(buffer));
       const json = JSON.parse(new TextDecoder().decode(decompressed));
-      if (json.version !== 1) {
-        setError('Unsupported .gdock version.');
-        setState('error');
+      if (json.version === 1) {
+        showError('This .gdock file is from an older gdock version, with PDB input. Run the job again with mmCIF files.');
         return;
       }
-      if (json.type === 'capri') {
-        setError('This .gdock file belongs to the CAPRI tab — load it there.');
-        setState('error');
+      if (json.version !== JOB_VERSION) {
+        showError('Unsupported .gdock version.');
         return;
       }
-      setReceptorText(json.receptorPdb ?? null);
-      setReceptorName('restored-receptor.pdb');
-      setLigandText(json.ligandPdb ?? null);
-      setLigandName('restored-ligand.pdb');
+      setReceptor(json.receptor ?? null);
+      setLigand(json.ligand ?? null);
       setPairs(json.restraintPairs ?? []);
       setResult(json.result ?? null);
-      setExpandedRows(new Set(['m-1']));
+      setExpandedRows(new Set([1]));
       setState('done');
     } catch (e) {
-      setError('Failed to load .gdock file: ' + String(e));
-      setState('error');
+      showError('Failed to load .gdock file: ' + String(e));
     }
   }
 
   async function handleDock() {
-    if (!receptorText || !ligandText) return;
+    if (!receptor || !ligand) return;
     abortRef.current = false;
     setElapsed(0);
-    setExpandedRows(new Set(['m-1']));
+    setExpandedRows(new Set([1]));
     startTimeRef.current = Date.now();
     intervalRef.current = setInterval(() => {
       setElapsed(Date.now() - startTimeRef.current);
@@ -163,22 +110,19 @@ export function DockJob() {
     setError(null);
     setResult(null);
     try {
-      const output = await runDocking(receptorText, ligandText, pairs);
+      const output = await runDocking(receptor, ligand, pairs);
       if (!abortRef.current) {
         setResult(output);
         setState('done');
       }
     } catch (e) {
-      if (!abortRef.current) {
-        setError(String(e));
-        setState('error');
-      }
+      if (!abortRef.current) showError(String(e));
     } finally {
       if (intervalRef.current) clearInterval(intervalRef.current);
     }
   }
 
-  function toggleRow(key: string) {
+  function toggleRow(key: number) {
     setExpandedRows(prev => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
@@ -187,64 +131,20 @@ export function DockJob() {
     });
   }
 
-  const canDock = !!(receptorText && ligandText && pairs.length > 0) && state !== 'running';
+  const canDock = !!(receptor?.chain && ligand?.chain && pairs.length > 0) && state !== 'running';
 
   return (
     <div>
       <p className="text-slate-600 dark:text-slate-400 mb-6">
-        Upload a receptor and ligand PDB, specify residue restraints, then
-        run the genetic algorithm docking engine directly in your browser.
+        Upload a receptor and ligand mmCIF file, specify residue restraints,
+        then run the genetic algorithm docking engine directly in your
+        browser. If a file has more than one chain, choose the chain.
       </p>
 
       {/* File inputs */}
       <div className="grid sm:grid-cols-2 gap-4 mb-4">
-        {(
-          [
-            { label: "Receptor", name: receptorName, setter: setReceptorText, nameSetter: setReceptorName },
-            { label: "Ligand", name: ligandName, setter: setLigandText, nameSetter: setLigandName },
-          ] as const
-        ).map(({ label, name, setter, nameSetter }) => (
-          <label
-            key={label}
-            className={`
-              group relative flex flex-col items-center justify-center gap-2
-              rounded-xl border-2 border-dashed px-4 py-4 cursor-pointer
-              transition-colors
-              ${name
-                ? "border-emerald-500 bg-emerald-500/5 dark:bg-emerald-500/10"
-                : "border-slate-300 dark:border-slate-600 hover:border-accent-400 dark:hover:border-accent-400 bg-white dark:bg-slate-900/40"
-              }
-            `}
-          >
-            <input
-              type="file"
-              accept=".pdb"
-              className="absolute inset-0 opacity-0 cursor-pointer"
-              onChange={(e) =>
-                handleFileChange(e.target.files?.[0] ?? null, setter, nameSetter)
-              }
-            />
-            {name ? (
-              <>
-                <svg className="w-5 h-7 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">{label}</span>
-                <span className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-full px-2">{name}</span>
-              </>
-            ) : (
-              <>
-                <svg className="w-7 h-7 text-slate-400 group-hover:text-accent-400 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                    d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-                </svg>
-                <span className="text-sm font-medium text-slate-600 dark:text-slate-300 group-hover:text-accent-500 transition-colors">{label}</span>
-                <span className="text-xs text-slate-400 dark:text-slate-500">.pdb file</span>
-              </>
-            )}
-          </label>
-        ))}
+        <StructureUpload label="Receptor" structure={receptor} onChange={setReceptor} onError={showError} />
+        <StructureUpload label="Ligand" structure={ligand} onChange={setLigand} onError={showError} />
       </div>
 
       {/* Restraints */}
@@ -266,18 +166,20 @@ export function DockJob() {
         {/* Selector row */}
         <div className="flex gap-2 mb-2">
           <select
+            aria-label="Receptor residue"
             value={selectedRec}
             onChange={(e) => setSelectedRec(e.target.value ? Number(e.target.value) : '')}
-            disabled={!receptorText}
+            disabled={recResidueList.length === 0}
             className="flex-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900/40 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-accent-400 disabled:opacity-40"
           >
             <option value="">Receptor residue</option>
             {recResidueList.map((r) => <option key={r} value={r}>{r}</option>)}
           </select>
           <select
+            aria-label="Ligand residue"
             value={selectedLig}
             onChange={(e) => setSelectedLig(e.target.value ? Number(e.target.value) : '')}
-            disabled={!ligandText}
+            disabled={ligResidueList.length === 0}
             className="flex-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900/40 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-accent-400 disabled:opacity-40"
           >
             <option value="">Ligand residue</option>
@@ -440,7 +342,7 @@ export function DockJob() {
           {/* Download all + Save job */}
           <div className="flex justify-center gap-3 flex-wrap">
             <button
-              onClick={handleDownloadAll}
+              onClick={() => downloadText(result.output, 'output.cif')}
               className="flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-sm font-medium
               border border-emerald-500 dark:border-emerald-600
               text-emerald-600 dark:text-emerald-400
@@ -450,7 +352,7 @@ export function DockJob() {
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
               </svg>
-              Download Results
+              Download output.cif
             </button>
             <button
               onClick={handleSaveJob}
@@ -473,12 +375,9 @@ export function DockJob() {
           {/* Table info */}
           <div className="mb-3 text-xs text-slate-500 dark:text-slate-400 space-y-1.5 text-center">
             <p>
-              <span className="font-mono font-medium text-slate-700 dark:text-slate-200">model_N</span>
-              {' '}: cluster representatives from the best solutions across all generations, grouped by structural similarity.
-            </p>
-            <p>
-              <span className="font-mono font-medium text-slate-700 dark:text-slate-200">ranked_N</span>
-              {' '}: top-scoring entries from all generations, ranked by fitness score alone regardless of structural diversity.
+              The decoys are the cluster centres and the five best decoys by
+              score, best score first. <span className="font-mono font-medium text-slate-700 dark:text-slate-200">output.cif</span> has
+              all of them, with every individual of every generation.
             </p>
             <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 mt-2 px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500">
               <span className="flex items-center gap-1.5">
@@ -502,24 +401,22 @@ export function DockJob() {
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700">
                   <th className="w-6 px-2" />
-                  <th className="text-left px-3 py-2 font-medium text-slate-500 dark:text-slate-400">File</th>
-                  <Th label="Fitness" tooltip="Overall score used to rank models. Lower is better. Weighted sum of all energy terms." />
+                  <th className="text-left px-3 py-2 font-medium text-slate-500 dark:text-slate-400">Decoy</th>
+                  <Th label="Score" tooltip="Overall score used to rank decoys. Lower is better. Weighted sum of all energy terms." />
                   <Th label="VDW" tooltip="Van der Waals energy. Measures steric complementarity between receptor and ligand." />
                   <Th label="Elec" tooltip="Electrostatic energy. Coulombic interactions with distance-dependent dielectric." />
                   <Th label="Desolv" tooltip="Desolvation energy. Penalty for burying polar atoms; reward for burying hydrophobic atoms." />
                   <Th label="AIR" tooltip="Ambiguous Interaction Restraints. Flat-bottom harmonic penalty when restrained residue pairs exceed 7 Å." />
-                  <Th label="Cluster" tooltip="Number of structures in this cluster. Larger clusters indicate how frequently this conformation was found." />
+                  <Th label="Cluster" tooltip="Size of the cluster of a cluster centre. Larger clusters indicate how frequently this conformation was found. — if the decoy is not a cluster centre." />
                 </tr>
               </thead>
-              {[
-                ...result.clusteredPoses.map(p => ({ p, key: `m-${p.rank}`, filename: `model_${p.rank}.pdb`, cluster: String(p.clusterSize), bg: 'bg-white dark:bg-slate-900/40', showClusterSize: true as const })),
-                ...result.rankedPoses.map(p => ({ p, key: `r-${p.rank}`, filename: `ranked_${p.rank}.pdb`, cluster: '—', bg: 'bg-slate-50/50 dark:bg-slate-800/30', showClusterSize: false as const })),
-              ].map(({ p, key, filename, cluster, bg, showClusterSize }) => {
+              {result.models.map((m) => {
+                const key = m.model;
                 const isOpen = expandedRows.has(key);
                 return (
                   <tbody key={key} className="divide-y divide-slate-100 dark:divide-slate-800">
                     <tr
-                      className={`${bg} cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors`}
+                      className={`${m.clusterRank !== null ? 'bg-white dark:bg-slate-900/40' : 'bg-slate-50/50 dark:bg-slate-800/30'} cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors`}
                       onClick={() => toggleRow(key)}
                     >
                       <td className="px-2 py-1.5 text-slate-400 dark:text-slate-500">
@@ -530,18 +427,18 @@ export function DockJob() {
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                         </svg>
                       </td>
-                      <td className="px-3 py-1.5 font-mono text-slate-600 dark:text-slate-300">{filename}</td>
-                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">{p.fitness.toFixed(2)}</td>
-                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{p.vdw.toFixed(2)}</td>
-                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{p.elec.toFixed(2)}</td>
-                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{p.desolv.toFixed(2)}</td>
-                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{p.air.toFixed(2)}</td>
-                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-400 dark:text-slate-500">{cluster}</td>
+                      <td className="px-3 py-1.5 font-mono text-slate-600 dark:text-slate-300">decoy {m.model}</td>
+                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">{m.score.toFixed(2)}</td>
+                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{m.vdw.toFixed(2)}</td>
+                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{m.elec.toFixed(2)}</td>
+                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{m.desolv.toFixed(2)}</td>
+                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{m.air.toFixed(2)}</td>
+                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-400 dark:text-slate-500">{m.clusterSize ?? '—'}</td>
                     </tr>
                     {isOpen && (
                       <tr>
                         <td colSpan={8} className="p-3 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-700">
-                          <DockResultCard pose={p} receptorPdb={receptorText} restraintPairs={pairs} showClusterSize={showClusterSize} />
+                          <DockResultCard model={m} receptorCif={receptorCif} restraintPairs={pairs} />
                         </td>
                       </tr>
                     )}

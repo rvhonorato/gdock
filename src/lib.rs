@@ -1,11 +1,14 @@
 pub mod api;
 pub mod chromosome;
+pub mod cif;
 pub mod clustering;
 pub mod constants;
 pub mod evaluator;
 pub mod fitness;
 pub mod ga;
 pub mod hall_of_fame;
+pub mod input;
+pub mod output;
 pub mod population;
 pub mod restraints;
 pub mod runner;
@@ -18,5 +21,3 @@ pub mod utils;
 pub mod commands;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod reporting;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod scoring;

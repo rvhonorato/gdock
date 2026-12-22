@@ -8,25 +8,18 @@ use rand::SeedableRng;
 
 use crate::chromosome::Chromosome;
 use crate::constants::{self, EnergyWeights};
-use crate::evaluator::Evaluator;
+use crate::evaluator::{Evaluator, Metrics};
 use crate::fitness;
 use crate::hall_of_fame::HallOfFameEntry;
+use crate::input::{Input, Reference};
+use crate::output::{self, Individual, RunInfo};
 use crate::population::Population;
 use crate::restraints::create_ambiguous_restraints_from_pairs;
-use crate::runner::{run_ga, select_models};
-use crate::structure::{self, combine_molecules, Molecule};
+use crate::runner::{hof_decoys, run_ga, Decoy};
+use crate::structure::Molecule;
 use crate::utils::position_ligand;
 
-/// Read the first model of a PDB string. `label` names the input in the error.
-pub fn parse_molecule(pdb: &str, label: &str) -> Result<Molecule, String> {
-    structure::read_pdb_from_str(pdb)
-        .0
-        .into_iter()
-        .next()
-        // The parser returns an empty molecule for input without atoms.
-        .filter(|m| !m.0.is_empty())
-        .ok_or_else(|| format!("{label} PDB contains no atoms"))
-}
+pub use crate::cif::{list_chains, read_molecule};
 
 /// Energy terms of one receptor-ligand complex.
 #[derive(Debug, Clone, Copy)]
@@ -62,8 +55,6 @@ pub struct DockParams {
     pub max_generations: u64,
     pub population_size: u64,
     pub seed: u64,
-    /// Sampling mode: keep up to this many unique poses and return all of them.
-    pub sampling: Option<usize>,
     pub weights: EnergyWeights,
 }
 
@@ -73,37 +64,8 @@ impl Default for DockParams {
             max_generations: constants::MAX_GENERATIONS,
             population_size: constants::POPULATION_SIZE,
             seed: constants::RANDOM_SEED,
-            sampling: None,
             weights: EnergyWeights::default(),
         }
-    }
-}
-
-/// One docked pose.
-#[derive(Debug, Clone)]
-pub struct Pose {
-    /// Position in its list, from 1.
-    pub rank: usize,
-    pub fitness: f64,
-    pub vdw: f64,
-    pub elec: f64,
-    pub desolv: f64,
-    pub air: f64,
-    pub clash: f64,
-    /// Number of members in the cluster. 0 if the pose is not a cluster centre.
-    pub cluster_size: usize,
-    /// The ligand in its docked position.
-    pub ligand: Molecule,
-}
-
-impl Pose {
-    pub fn ligand_pdb(&self) -> String {
-        self.ligand.to_pdb_string()
-    }
-
-    /// PDB string of the receptor together with the docked ligand.
-    pub fn complex_pdb(&self, receptor: &Molecule) -> String {
-        combine_molecules(receptor, &self.ligand).to_pdb_string()
     }
 }
 
@@ -112,12 +74,14 @@ pub struct DockRun {
     pub generations_run: u64,
     pub converged_early: bool,
     pub receptor: Molecule,
-    /// The population after the last evaluation.
-    pub final_population: Population,
-    sampling: bool,
+    params: DockParams,
     // The ligand at the start position, which the genes refer to.
     ligand: Molecule,
     entries: Vec<HallOfFameEntry>,
+    individuals: Vec<Individual>,
+    restraint_pairs: usize,
+    reference: Option<Evaluator>,
+    debug: bool,
 }
 
 impl DockRun {
@@ -131,72 +95,43 @@ impl DockRun {
         &self.entries
     }
 
-    fn pose(&self, rank: usize, entry: &HallOfFameEntry, cluster_size: usize) -> Pose {
-        let g = entry.genes;
-        let ligand = self
-            .ligand
-            .clone()
-            .rotate(g[0], g[1], g[2])
-            .displace(g[3], g[4], g[5]);
-        Pose {
-            rank,
-            fitness: entry.fitness,
-            vdw: entry.vdw,
-            elec: entry.elec,
-            desolv: entry.desolv,
-            air: entry.air,
-            clash: entry.clash,
-            cluster_size,
+    /// Each individual of each generation.
+    pub fn individuals(&self) -> &[Individual] {
+        &self.individuals
+    }
+
+    /// The output decoys: the cluster centres and the best decoys by score,
+    /// in the sequence of their score. With a reference, each decoy has its
+    /// DockQ metrics. This call does the FCC clustering.
+    pub fn decoys(&self) -> Vec<Decoy> {
+        hof_decoys(
+            &self.entries,
+            &self.receptor,
+            &self.ligand,
+            self.reference.as_ref(),
+        )
+    }
+
+    /// Give the `output.cif` text. The inputs name the files and the chains
+    /// in `_ma_data`.
+    pub fn to_cif(
+        &self,
+        receptor: Input,
+        ligand: Input,
+        reference: Option<Reference>,
+        decoys: &[Decoy],
+    ) -> String {
+        let run = RunInfo {
+            receptor,
             ligand,
-        }
-    }
-
-    /// The output poses for the mode of the run: `(clustered, ranked)`.
-    ///
-    /// A sampling run gives all poses in `ranked` and no clustered poses,
-    /// because the clustering of a large Hall of Fame is slow.
-    pub fn poses(&self) -> (Vec<Pose>, Vec<Pose>) {
-        if self.sampling {
-            (Vec::new(), self.sampled())
-        } else {
-            self.selected()
-        }
-    }
-
-    /// The default output models: `(clustered, ranked)`.
-    ///
-    /// `clustered` has the cluster centres, best fitness first. `ranked` has
-    /// the best poses by fitness only. This call does the FCC clustering.
-    pub fn selected(&self) -> (Vec<Pose>, Vec<Pose>) {
-        let selected = select_models(&self.entries, &self.receptor, &self.ligand);
-        let clustered = selected
-            .clustered
-            .iter()
-            .enumerate()
-            .map(|(i, &(idx, size))| self.pose(i + 1, &self.entries[idx], size))
-            .collect();
-        let ranked = selected
-            .ranked
-            .iter()
-            .enumerate()
-            .map(|(i, &idx)| self.pose(i + 1, &self.entries[idx], 0))
-            .collect();
-        (clustered, ranked)
-    }
-
-    /// All Hall-of-Fame poses, best fitness first, without clustering.
-    pub fn sampled(&self) -> Vec<Pose> {
-        let mut sorted: Vec<&HallOfFameEntry> = self.entries.iter().collect();
-        sorted.sort_by(|a, b| {
-            a.fitness
-                .partial_cmp(&b.fitness)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        sorted
-            .into_iter()
-            .enumerate()
-            .map(|(i, e)| self.pose(i + 1, e, 0))
-            .collect()
+            reference,
+            params: self.params.clone(),
+            restraint_pairs: self.restraint_pairs,
+            debug: self.debug,
+            generations_run: self.generations_run,
+            converged_early: self.converged_early,
+        };
+        output::to_cif(&run, &self.receptor, decoys, &self.individuals)
     }
 }
 
@@ -209,23 +144,26 @@ pub fn dock(
     pairs: &[(i32, i32)],
     params: &DockParams,
 ) -> DockRun {
-    dock_with(receptor, ligand, pairs, params, None, |_, _| {})
+    dock_with(receptor, ligand, pairs, params, None, false, |_, _, _| {})
 }
 
-/// [`dock`] with the extras of the CLI.
+/// [`dock`] with a reference and a progress report.
 ///
-/// `debug_evaluator` makes the fitness the DockQ against a reference, not the
-/// energy. `on_generation` gets each evaluated population, for progress reports.
+/// With `reference`, each individual and each decoy gets its DockQ metrics.
+/// `debug` makes the fitness the DockQ, not the energy, and needs a
+/// reference. `on_generation` gets each evaluated population and, with a
+/// reference, its metrics.
 pub fn dock_with<F>(
     receptor: Molecule,
     ligand: Molecule,
     pairs: &[(i32, i32)],
     params: &DockParams,
-    debug_evaluator: Option<Evaluator>,
-    on_generation: F,
+    reference: Option<Evaluator>,
+    debug: bool,
+    mut on_generation: F,
 ) -> DockRun
 where
-    F: FnMut(u64, &Population),
+    F: FnMut(u64, &Population, Option<&[Metrics]>),
 {
     let restraints = create_ambiguous_restraints_from_pairs(&receptor, &ligand, pairs);
     let original = ligand.clone();
@@ -243,25 +181,34 @@ where
         original,
         restraints,
         params.weights,
-        debug_evaluator,
+        reference.clone().filter(|_| debug),
     );
 
+    let mut individuals =
+        Vec::with_capacity(((params.max_generations + 1) * params.population_size) as usize);
     let ga = run_ga(
         pop,
         &mut rng,
         params.max_generations,
-        params.sampling.unwrap_or(constants::HALL_OF_FAME_MAX_SIZE),
-        on_generation,
+        constants::HALL_OF_FAME_MAX_SIZE,
+        |generation, population| {
+            let metrics = reference.as_ref().map(|e| population.eval_metrics(e));
+            on_generation(generation, population, metrics.as_deref());
+            individuals.extend(output::individuals(generation, population, metrics));
+        },
     );
 
     DockRun {
         generations_run: ga.generations_run,
         converged_early: ga.converged_early,
         receptor,
-        sampling: params.sampling.is_some(),
+        params: params.clone(),
         ligand,
         entries: ga.hall_of_fame.entries().to_vec(),
-        final_population: ga.final_population,
+        individuals,
+        restraint_pairs: pairs.len(),
+        reference,
+        debug,
     }
 }
 
@@ -270,11 +217,10 @@ mod tests {
     use super::*;
 
     fn inputs() -> (Molecule, Molecule) {
-        let rec = std::fs::read_to_string("data/2oob_A.pdb").unwrap();
-        let lig = std::fs::read_to_string("data/2oob_B.pdb").unwrap();
+        let text = crate::structure::read_mmcif("data/2oob.cif.gz").unwrap();
         (
-            parse_molecule(&rec, "Receptor").unwrap(),
-            parse_molecule(&lig, "Ligand").unwrap(),
+            read_molecule(&text, "receptor", Some("A")).unwrap(),
+            read_molecule(&text, "ligand", Some("B")).unwrap(),
         )
     }
 
@@ -284,12 +230,6 @@ mod tests {
             population_size: 20,
             ..DockParams::default()
         }
-    }
-
-    #[test]
-    fn parse_molecule_rejects_empty_input() {
-        let err = parse_molecule("END\n", "Ligand").unwrap_err();
-        assert_eq!(err, "Ligand PDB contains no atoms");
     }
 
     #[test]
@@ -307,48 +247,88 @@ mod tests {
         let (receptor, ligand) = inputs();
         let a = dock(receptor.clone(), ligand.clone(), &[], &quick_params());
         let b = dock(receptor, ligand, &[], &quick_params());
-        let (_, ra) = a.selected();
-        let (_, rb) = b.selected();
+        let (ra, rb) = (a.decoys(), b.decoys());
         assert!(!ra.is_empty());
         assert_eq!(ra.len(), rb.len());
         for (x, y) in ra.iter().zip(&rb) {
-            assert_eq!(x.fitness, y.fitness);
+            assert_eq!(x.entry.fitness, y.entry.fitness);
+        }
+    }
+
+    fn input(chain: &str) -> Input {
+        Input {
+            path: "data/2oob.cif.gz".to_string(),
+            chain: Some(chain.to_string()),
         }
     }
 
     #[test]
-    fn sampled_poses_are_sorted_and_ranked() {
-        let (receptor, ligand) = inputs();
-        let run = dock(receptor, ligand, &[], &quick_params());
-        let poses = run.sampled();
-        assert!(!poses.is_empty());
-        assert!(poses.windows(2).all(|p| p[0].fitness <= p[1].fitness));
-        assert!(poses.iter().enumerate().all(|(i, p)| p.rank == i + 1));
+    fn read_molecule_reads_one_chain_and_names_the_input_in_errors() {
+        let (_, ligand) = inputs();
+        assert_eq!(ligand.0.len(), 574);
+        assert!(ligand.0.iter().all(|a| a.chainid == "B"));
+
+        let text = crate::structure::read_mmcif("data/2oob.cif.gz").unwrap();
+        let err = read_molecule(&text, "ligand", Some("Z")).unwrap_err();
+        assert!(
+            err.starts_with("ligand: the file has no chain 'Z'"),
+            "{err}"
+        );
     }
 
     #[test]
-    fn sampling_run_returns_all_poses_without_clusters() {
+    fn dock_with_a_reference_gives_metrics_for_each_individual() {
         let (receptor, ligand) = inputs();
-        let params = DockParams {
-            sampling: Some(50),
-            ..quick_params()
-        };
-        let run = dock(receptor, ligand, &[], &params);
-        let (clustered, ranked) = run.poses();
-        assert!(clustered.is_empty());
-        assert_eq!(ranked.len(), run.sampled().len());
+        let reference = Evaluator::new(receptor.clone(), ligand.clone());
+        let mut calls = 0;
+        let run = dock_with(
+            receptor,
+            ligand,
+            &[],
+            &quick_params(),
+            Some(reference),
+            false,
+            |_, population, metrics| {
+                calls += 1;
+                assert_eq!(metrics.unwrap().len(), population.chromosomes.len());
+            },
+        );
+
+        assert_eq!(run.individuals().len(), calls * 20);
+        assert!(run.individuals().iter().all(|i| i.metrics.is_some()));
+        assert!(run.decoys().iter().all(|d| d.metrics.is_some()));
     }
 
     #[test]
-    fn complex_pdb_has_receptor_and_ligand_atoms() {
+    fn to_cif_gives_the_same_output_as_the_cli() {
         let (receptor, ligand) = inputs();
-        let n_atoms = receptor.0.len() + ligand.0.len();
-        let run = dock(receptor, ligand, &[], &quick_params());
-        let pose = &run.sampled()[0];
-        let pdb = pose.complex_pdb(&run.receptor);
+        let run = dock(receptor, ligand, &[(933, 6)], &quick_params());
+        let decoys = run.decoys();
+
+        let text = run.to_cif(input("A"), input("B"), None, &decoys);
+        let blocks = crate::cif::parse(&text).unwrap();
+        let block = &blocks[0];
+
+        let info = block.category("gdock_run").unwrap();
+        let row = info.rows().next().unwrap();
+        assert_eq!(row[info.column("restraint_pairs").unwrap()], Some("1"));
+        let parameters = block.category("ma_software_parameter").unwrap();
+        let (name, value) = (
+            parameters.column("name").unwrap(),
+            parameters.column("value").unwrap(),
+        );
+        let population = parameters
+            .rows()
+            .find(|r| r[name] == Some("population_size"))
+            .unwrap();
+        assert_eq!(population[value], Some("20"));
         assert_eq!(
-            pdb.lines().filter(|l| l.starts_with("ATOM")).count(),
-            n_atoms
+            block.category("gdock_model").unwrap().row_count(),
+            decoys.len()
+        );
+        assert_eq!(
+            block.category("gdock_individual").unwrap().row_count(),
+            run.individuals().len()
         );
     }
 }

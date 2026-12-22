@@ -1,29 +1,14 @@
 use crate::constants;
 use crate::toppar;
 
-use std::collections::HashSet;
-
 #[cfg(not(target_arch = "wasm32"))]
-use std::fs;
+use crate::cif;
+use std::collections::HashSet;
+#[cfg(not(target_arch = "wasm32"))]
+use std::io::Read;
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
-#[cfg(not(target_arch = "wasm32"))]
-use std::io::{BufRead, BufReader};
-
-#[derive(Debug, Clone)]
-pub struct Model(pub Vec<Molecule>);
-
-impl Default for Model {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Model {
-    pub fn new() -> Model {
-        Model(Vec::new())
-    }
-}
 
 #[derive(Debug, Clone)]
 pub struct Molecule(pub Vec<Atom>);
@@ -34,7 +19,7 @@ pub struct Atom {
     pub name: String,
     pub altloc: char,
     pub resname: String,
-    pub chainid: char,
+    pub chainid: String,
     pub resseq: i16,
     pub icode: char,
     pub x: f64,
@@ -61,6 +46,15 @@ impl Default for Molecule {
 impl Molecule {
     pub fn new() -> Molecule {
         Molecule(Vec::new())
+    }
+
+    /// Give a copy moved by the genes: rotate by `genes[0..3]` around the
+    /// center, then move by `genes[3..6]`. `output.cif` documents this order,
+    /// so a change here changes how the file rebuilds a decoy.
+    pub fn docked(&self, genes: &[f64]) -> Molecule {
+        self.clone()
+            .rotate(genes[0], genes[1], genes[2])
+            .displace(genes[3], genes[4], genes[5])
     }
 
     // Function to compute the center of mass of the molecule
@@ -133,26 +127,16 @@ impl Molecule {
         }
         self
     }
-
-    /// Render all atoms as a PDB-format string (for wasm output).
-    pub fn to_pdb_string(&self) -> String {
-        let mut s = String::new();
-        for atom in &self.0 {
-            s.push_str(&atom.to_pdb_string());
-        }
-        s.push_str("END\n");
-        s
-    }
 }
 
 impl Atom {
-    fn new() -> Atom {
+    pub(crate) fn new() -> Atom {
         Atom {
             serial: 0,
             name: String::new(),
             altloc: ' ',
             resname: String::new(),
-            chainid: ' ',
+            chainid: String::new(),
             resseq: 0,
             icode: ' ',
             x: 0.0,
@@ -169,26 +153,6 @@ impl Atom {
             rmin2_1_4: 0.0,
         }
     }
-    // Function to convert Atom to PDB string format
-    fn to_pdb_string(&self) -> String {
-        format!(
-            "ATOM  {:>5} {:^4}{:>1}{:3} {:>1}{:>4}{:>1}   {:>8.3}{:>8.3}{:>8.3}{:>6.2}{:>6.2}          {:>2}\n",
-            self.serial,
-            self.name,
-            self.altloc,
-            self.resname,
-            self.chainid,
-            self.resseq,
-            self.icode,
-            self.x,
-            self.y,
-            self.z,
-            self.occupancy,
-            self.tempfactor,
-            self.element
-        )
-    }
-
     pub fn distance_to(&self, other: &Atom) -> f64 {
         let dx = self.x - other.x;
         let dy = self.y - other.y;
@@ -197,70 +161,14 @@ impl Atom {
     }
 }
 
-/// Parse an ATOM line from a PDB file using fixed-column format
-fn process_atom_line(line: &str) -> Option<Atom> {
-    // ATOM lines must be at least 54 characters (up to Z coordinate)
-    if !line.starts_with("ATOM") || line.len() < 54 {
-        return None;
-    }
+/// Get the element from the atom name. Use the first character of the name.
+pub(crate) fn element_from_name(name: &str) -> String {
+    name.chars().next().unwrap_or(' ').to_string()
+}
 
-    // Helper to safely extract and parse a substring
-    let get_str = |start: usize, end: usize| -> &str {
-        if line.len() >= end {
-            &line[start..end]
-        } else {
-            ""
-        }
-    };
-
-    // Parse using PDB fixed-column positions (1-indexed in spec, 0-indexed in code)
-    let mut atom = Atom::new();
-
-    // Columns 7-11: Atom serial number
-    atom.serial = get_str(6, 11).trim().parse().ok()?;
-
-    // Columns 13-16: Atom name
-    atom.name = get_str(12, 16).trim().to_string();
-
-    // Column 17: Alternate location indicator
-    atom.altloc = get_str(16, 17).chars().next().unwrap_or(' ');
-
-    // Columns 18-20: Residue name
-    atom.resname = get_str(17, 20).trim().to_string();
-
-    // Column 22: Chain identifier
-    atom.chainid = get_str(21, 22).chars().next().unwrap_or(' ');
-
-    // Columns 23-26: Residue sequence number
-    atom.resseq = get_str(22, 26).trim().parse().ok()?;
-
-    // Column 27: Code for insertions
-    atom.icode = get_str(26, 27).chars().next().unwrap_or(' ');
-
-    // Columns 31-38: X coordinate
-    atom.x = get_str(30, 38).trim().parse().ok()?;
-
-    // Columns 39-46: Y coordinate
-    atom.y = get_str(38, 46).trim().parse().ok()?;
-
-    // Columns 47-54: Z coordinate
-    atom.z = get_str(46, 54).trim().parse().ok()?;
-
-    // Columns 55-60: Occupancy (optional)
-    atom.occupancy = get_str(54, 60).trim().parse().unwrap_or(1.0);
-
-    // Columns 61-66: Temperature factor (optional)
-    atom.tempfactor = get_str(60, 66).trim().parse().unwrap_or(0.0);
-
-    // Columns 77-78: Element symbol (optional)
-    atom.element = get_str(76, 78).trim().to_string();
-
-    // If element is not specified, infer from atom name
-    if atom.element.is_empty() {
-        atom.element = atom.name.chars().next().unwrap_or(' ').to_string();
-    }
-
-    // Set VDW radius based on element
+/// Set the VDW radius and the force field parameters of an atom. The caller
+/// must fill `element`, `resname` and `name` first.
+pub(crate) fn assign_parameters(atom: &mut Atom) {
     atom.vdw_radius = match atom.element.trim() {
         "H" => constants::HYDROGEN_RADIUS,
         "C" => constants::CARBON_RADIUS,
@@ -269,7 +177,6 @@ fn process_atom_line(line: &str) -> Option<Atom> {
         _ => 1.0,
     };
 
-    // Get force field parameters from topology
     let atom_type = toppar::get_atom(atom.resname.as_str(), atom.name.as_str());
 
     if let Some(v) = atom_type {
@@ -279,48 +186,31 @@ fn process_atom_line(line: &str) -> Option<Atom> {
         atom.rmin2_1_4 = toppar::get_rmin2_1_4(v).unwrap_or(0.0);
         atom.charge = toppar::get_charge(v).unwrap_or(0.0);
     }
-
-    Some(atom)
 }
 
-/// Parse PDB lines from any iterator whose items can be viewed as `&str`.
-/// Accepts both owned `String` (from `BufRead::lines`) and borrowed `&str`
-/// (from `str::lines`), avoiding a per-line allocation in the in-memory path.
-fn parse_lines<S: AsRef<str>, I: Iterator<Item = S>>(lines: I) -> Model {
-    let mut model = Model::new();
-    let mut molecule = Molecule::new();
-    let mut has_model_records = false;
-
-    for line in lines {
-        let line = line.as_ref();
-        if line.starts_with("MODEL") {
-            has_model_records = true;
-            molecule = Molecule::new();
-        } else if line.starts_with("ENDMDL") {
-            model.0.push(molecule.clone());
-            molecule = Molecule::new();
-        } else if let Some(atom) = process_atom_line(line) {
-            molecule.0.push(atom);
-        }
-    }
-
-    if !has_model_records {
-        model.0.push(molecule);
-    }
-
-    model
-}
-
-/// Read a PDB from an in-memory string. Works on all targets including wasm32.
-pub fn read_pdb_from_str(content: &str) -> Model {
-    parse_lines(content.lines())
-}
-
-/// Read a PDB file from disk. Not available on wasm32.
+/// Read an mmCIF file into the memory. The reader decompresses a `.gz` file.
+/// This function is not available on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn read_pdb(pdb_file: &str) -> Model {
-    let file = File::open(pdb_file).expect("Cannot open file");
-    parse_lines(BufReader::new(file).lines().map_while(Result::ok))
+pub(crate) fn read_mmcif(path: &str) -> Result<String, String> {
+    let file = File::open(path).map_err(|e| format!("{path}: cannot open the file: {e}"))?;
+    let mut reader: Box<dyn Read> = if path.ends_with(".gz") {
+        Box::new(flate2::read::GzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+
+    let mut content = String::new();
+    reader
+        .read_to_string(&mut content)
+        .map_err(|e| format!("{path}: cannot read the file: {e}"))?;
+    Ok(content)
+}
+
+/// Read one chain from an mmCIF file (`.cif` or `.cif.gz`). This function is
+/// not available on wasm32.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_structure(path: &str, chain: Option<&str>) -> Result<Molecule, String> {
+    cif::read_molecule(&read_mmcif(path)?, path, chain)
 }
 
 /// Combine receptor and ligand atoms into a single Molecule.
@@ -329,12 +219,6 @@ pub fn combine_molecules(receptor: &Molecule, ligand: &Molecule) -> Molecule {
     combined.0.extend(receptor.0.iter().cloned());
     combined.0.extend(ligand.0.iter().cloned());
     combined
-}
-
-/// Output a Molecule in PDB format to a file. Not available on wasm32.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn write_pdb(molecule: &Molecule, output_file: &str) {
-    fs::write(output_file, molecule.to_pdb_string()).expect("Unable to write file");
 }
 
 pub fn distance(atom1: &Atom, atom2: &Atom) -> f64 {
@@ -359,37 +243,12 @@ mod tests {
     use super::*;
     use std::f64::consts::PI;
 
-    /// Minimal two-atom PDB string for round-trip tests.
-    fn sample_pdb() -> &'static str {
-        "ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00  0.00           C\n\
-         ATOM      2  CA  ALA A   2       4.000   5.000   6.000  1.00  0.00           C\n"
-    }
-
-    #[test]
-    fn test_read_pdb_from_str_atom_count() {
-        let model = read_pdb_from_str(sample_pdb());
-        assert_eq!(model.0.len(), 1);
-        assert_eq!(model.0[0].0.len(), 2);
-    }
-
-    #[test]
-    fn test_to_pdb_string_round_trip() {
-        let model = read_pdb_from_str(sample_pdb());
-        let mol = &model.0[0];
-        let rendered = mol.to_pdb_string();
-
-        let model2 = read_pdb_from_str(&rendered);
-        assert_eq!(
-            model2.0[0].0.len(),
-            mol.0.len(),
-            "atom count preserved across round-trip"
-        );
-    }
-
     #[test]
     fn test_combine_molecules_atom_count() {
-        let model = read_pdb_from_str(sample_pdb());
-        let mol = model.0[0].clone();
+        let mol = Molecule(vec![
+            create_test_atom(1.0, 2.0, 3.0),
+            create_test_atom(4.0, 5.0, 6.0),
+        ]);
         let combined = combine_molecules(&mol, &mol);
         assert_eq!(combined.0.len(), mol.0.len() * 2);
     }
@@ -400,7 +259,7 @@ mod tests {
             name: "CA".to_string(),
             altloc: ' ',
             resname: "ALA".to_string(),
-            chainid: 'A',
+            chainid: "A".to_string(),
             resseq: 1,
             icode: ' ',
             x,
@@ -416,12 +275,6 @@ mod tests {
             eps_1_4: 0.0,
             rmin2_1_4: 0.0,
         }
-    }
-
-    #[test]
-    fn test_read_pdb() {
-        let molecule = read_pdb("data/2oob.pdb");
-        assert!(!molecule.0.is_empty())
     }
 
     #[test]
@@ -582,100 +435,137 @@ mod tests {
     }
 
     #[test]
-    fn test_read_pdb_single_model_no_model_record() {
-        // Test with the actual single-model file in the data directory
-        let pdb_path = "data/1h590A_0A.pdb".to_string();
+    fn read_structure_selects_one_chain() {
+        // 2oob.cif also has 134 HETATM records in the chains A and B. The
+        // reader removes them and keeps the 924 ATOM records of the partners.
+        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
 
-        if !std::path::Path::new(&pdb_path).exists() {
-            println!("Skipping test: {} not found", pdb_path);
-            return;
-        }
-
-        let model = read_pdb(&pdb_path);
-
-        // Should have exactly 1 molecule (no MODEL records)
-        assert_eq!(model.0.len(), 1, "Single-model PDB should have 1 molecule");
-
-        // The molecule should have many atoms
-        assert!(
-            !model.0[0].0.is_empty(),
-            "Single molecule should have atoms"
-        );
-
-        println!("Single-model file has {} atoms", model.0[0].0.len());
+        assert_eq!(receptor.0.len(), 350);
+        assert_eq!(ligand.0.len(), 574);
     }
 
     #[test]
-    fn test_read_pdb_multi_model_with_model_records() {
-        // Test with the actual multi-model file in the data directory
-        let pdb_path = "data/1h590B_0A_poses.pdb".to_string();
+    fn read_structure_keeps_atom_fields() {
+        let molecule = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let atom = &molecule.0[0];
 
-        if !std::path::Path::new(&pdb_path).exists() {
-            println!("Skipping test: {} not found", pdb_path);
-            return;
-        }
+        assert_eq!(atom.name, "N");
+        assert_eq!(atom.resname, "LEU");
+        assert_eq!(atom.chainid, "A");
+        assert_eq!(atom.resseq, 929);
+        assert_eq!(atom.element, "N");
+        assert!((atom.x - 26.117).abs() < 1e-6);
+        assert!((atom.y - (-5.693)).abs() < 1e-6);
+        assert!((atom.z - 15.769).abs() < 1e-6);
+        assert!((atom.occupancy - 1.0).abs() < 1e-6);
+        assert!((atom.tempfactor - 29.81).abs() < 1e-4);
 
-        let model = read_pdb(&pdb_path);
-
-        // Should have multiple molecules (has MODEL records)
+        // The force field parameters come from the topology, not the file.
+        assert!(atom.epsilon != 0.0, "epsilon should be set from toppar");
         assert!(
-            model.0.len() > 1,
-            "Multi-model PDB should have more than 1 molecule, found {}",
-            model.0.len()
-        );
-
-        // Each model should have atoms
-        for (i, molecule) in model.0.iter().enumerate() {
-            println!("Model {} has {} atoms", i + 1, molecule.0.len());
-            assert!(
-                !molecule.0.is_empty(),
-                "Model {} should have atoms (total models: {})",
-                i + 1,
-                model.0.len()
-            );
-        }
-
-        // All models should have the same number of atoms (same protein, different poses)
-        let first_model_atoms = model.0[0].0.len();
-        for (i, molecule) in model.0.iter().enumerate() {
-            assert_eq!(
-                molecule.0.len(),
-                first_model_atoms,
-                "Model {} has {} atoms, expected {}",
-                i + 1,
-                molecule.0.len(),
-                first_model_atoms
-            );
-        }
-
-        println!(
-            "Multi-model file has {} models with {} atoms each",
-            model.0.len(),
-            first_model_atoms
+            (atom.vdw_radius - constants::NITROGEN_RADIUS).abs() < 1e-6,
+            "nitrogen should get the nitrogen radius"
         );
     }
 
     #[test]
-    fn test_read_pdb_backward_compatibility() {
-        // Verify that the test file used in other tests (data/2oob.pdb) works correctly
-        let pdb_path = "data/2oob.pdb".to_string();
+    fn read_structure_takes_only_the_first_model() {
+        // 1l2y is an NMR file with 38 models. Each model has 304 atoms.
+        let molecule = read_structure("data/1l2y.cif.gz", None).unwrap();
 
-        if !std::path::Path::new(&pdb_path).exists() {
-            println!("Skipping test: {} not found", pdb_path);
-            return;
-        }
+        assert_eq!(molecule.0.len(), 304);
+    }
 
-        let model = read_pdb(&pdb_path);
+    #[test]
+    fn read_structure_takes_the_only_chain_without_a_name() {
+        let molecule = read_structure("data/1h59_A.cif.gz", None).unwrap();
 
-        // This is a reference complex file - should be single model
-        assert_eq!(model.0.len(), 1, "Reference complex should be single model");
+        assert_eq!(molecule.0.len(), 424);
+    }
 
-        // Should have atoms
+    #[test]
+    fn read_structure_rejects_an_unknown_chain() {
+        let error = read_structure("data/2oob.cif.gz", Some("Z")).unwrap_err();
+
+        assert!(error.contains("no chain 'Z'"), "{error}");
+        assert!(error.contains("A, B"), "{error}");
+    }
+
+    #[test]
+    fn read_structure_needs_a_chain_when_the_file_has_several() {
+        let error = read_structure("data/2oob.cif.gz", None).unwrap_err();
+
+        assert!(error.contains("more than one chain"), "{error}");
+        assert!(error.contains("data/2oob.cif.gz:A"), "{error}");
+    }
+
+    #[test]
+    fn read_structure_rejects_text_that_is_not_mmcif() {
+        let pdb =
+            "ATOM      1  N   LEU A 929      26.117  -5.693  15.769  1.00 29.81           N\n";
+        let error = cif::read_molecule(pdb, "receptor.pdb", None).unwrap_err();
+
+        assert!(error.contains("mmCIF only"), "{error}");
+        assert!(error.contains("gemmi convert"), "{error}");
+    }
+
+    #[test]
+    fn list_chains_reports_the_atom_chains() {
+        let chains = |path: &str| cif::list_chains(&read_mmcif(path).unwrap(), path).unwrap();
+        assert_eq!(chains("data/2oob.cif.gz"), vec!["A", "B"]);
+        assert_eq!(chains("data/1l2y.cif.gz"), vec!["A"]);
+    }
+
+    /// The fixtures are gzipped, so the other tests cover the `.gz` path.
+    /// This one covers a plain file.
+    #[test]
+    fn read_structure_reads_a_plain_file() {
+        let dir = crate::utils::get_unique_tempdir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("2oob.cif");
+        let text = read_mmcif("data/2oob.cif.gz").unwrap();
+        std::fs::write(&path, text).unwrap();
+
+        let molecule = read_structure(path.to_str().unwrap(), Some("B"));
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(molecule.unwrap().0.len(), 574);
+    }
+
+    #[test]
+    fn read_structure_reports_a_missing_item() {
+        let text = "data_x\nloop_\n_atom_site.id\n_atom_site.Cartn_x\n1 1.0\n";
+        let error = cif::read_molecule(text, "x.cif", None).unwrap_err();
+
+        assert!(error.contains("no label_atom_id item"), "{error}");
+    }
+
+    #[test]
+    fn read_structure_reports_a_value_that_is_not_a_number() {
+        let text = "data_x\nloop_\n_atom_site.group_PDB\n_atom_site.label_atom_id\n\
+                    _atom_site.label_comp_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n\
+                    _atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n\
+                    ATOM CA ALA A 1 1.0 abc 3.0\n";
+        let error = cif::read_molecule(text, "x.cif", None).unwrap_err();
+
+        assert!(error.contains("row 1"), "{error}");
+        assert!(error.contains("Cartn_y value 'abc'"), "{error}");
+    }
+
+    #[test]
+    fn read_structure_reports_a_cif_syntax_error() {
+        let error = cif::read_molecule("data_x\n_t.a 'open\n", "x.cif", None).unwrap_err();
+
         assert!(
-            !model.0[0].0.is_empty(),
-            "Reference complex should have atoms"
+            error.contains("x.cif: cannot read the mmCIF file: line 2"),
+            "{error}"
         );
+    }
 
-        println!("Reference complex file has {} atoms", model.0[0].0.len());
+    #[test]
+    fn read_structure_reports_a_missing_file() {
+        let error = read_structure("data/does_not_exist.cif", None).unwrap_err();
+
+        assert!(error.contains("cannot open the file"), "{error}");
     }
 }

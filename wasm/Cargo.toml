@@ -32,6 +32,8 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3"
+# The test fixture is a gzipped mmCIF file.
+flate2 = "1.1"
 
 [package.metadata.cargo-machete]
 ignored = ["getrandom"]

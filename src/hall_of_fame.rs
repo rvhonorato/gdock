@@ -16,6 +16,27 @@ pub struct HallOfFameEntry {
     pub desolv: f64,
     pub air: f64,
     pub clash: f64,
+    /// The generation and the index in the population where the GA found
+    /// this decoy: its row in `_gdock_individual`.
+    pub generation: u64,
+    pub individual: usize,
+}
+
+impl HallOfFameEntry {
+    /// The entry of the chromosome at `individual` in `generation`.
+    pub fn from_chromosome(c: &Chromosome, generation: u64, individual: usize) -> Self {
+        Self {
+            genes: c.genes[..].try_into().expect("a chromosome has 6 genes"),
+            fitness: c.fitness,
+            vdw: c.vdw,
+            elec: c.elec,
+            desolv: c.desolv,
+            air: c.air,
+            clash: c.clash,
+            generation,
+            individual,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -40,6 +61,8 @@ impl HallOfFame {
     }
 
     /// Try to add an entry if it is unique enough. Returns `true` if added.
+    /// The entry links to no real individual, so only tests use it.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn try_add(
         &mut self,
@@ -54,20 +77,25 @@ impl HallOfFame {
         if genes.len() != 6 {
             return false;
         }
-        let new_genes: [f64; 6] = [genes[0], genes[1], genes[2], genes[3], genes[4], genes[5]];
         let entry = HallOfFameEntry {
-            genes: new_genes,
+            genes: genes.try_into().unwrap(),
             fitness,
             vdw,
             elec,
             desolv,
             air,
             clash,
+            generation: 0,
+            individual: 0,
         };
+        self.insert(entry)
+    }
 
-        // If this pose falls in an existing niche, keep only the better
-        if let Some(idx) = self.find_similar(&new_genes) {
-            if fitness < self.entries[idx].fitness {
+    /// Add the entry if it is unique enough. Returns `true` if added.
+    fn insert(&mut self, entry: HallOfFameEntry) -> bool {
+        // If this decoy falls in an existing niche, keep only the better
+        if let Some(idx) = self.find_similar(&entry.genes) {
+            if entry.fitness < self.entries[idx].fitness {
                 self.entries[idx] = entry;
                 return true;
             }
@@ -127,8 +155,8 @@ impl HallOfFame {
         &self.entries
     }
 
-    /// Add the top-K unique chromosomes from a population snapshot.
-    pub fn add_from_population(&mut self, chromosomes: &[Chromosome]) {
+    /// Add the best unique chromosomes of one generation.
+    pub fn add_from_population(&mut self, chromosomes: &[Chromosome], generation: u64) {
         let mut indices: Vec<usize> = (0..chromosomes.len()).collect();
         indices.sort_by(|&a, &b| {
             chromosomes[a]
@@ -141,16 +169,8 @@ impl HallOfFame {
             if added >= HALL_OF_FAME_TOP_K {
                 break;
             }
-            let chr = &chromosomes[idx];
-            if self.try_add(
-                &chr.genes,
-                chr.fitness,
-                chr.vdw,
-                chr.elec,
-                chr.desolv,
-                chr.air,
-                chr.clash,
-            ) {
+            let entry = HallOfFameEntry::from_chromosome(&chromosomes[idx], generation, idx);
+            if self.insert(entry) {
                 added += 1;
             }
         }

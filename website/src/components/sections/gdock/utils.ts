@@ -1,4 +1,15 @@
-export type JobMode = "score" | "dock" | "capri";
+export type JobMode = "score" | "dock";
+
+/** Save text as a file through the browser download. */
+export function downloadText(content: string, filename: string, type = "chemical/x-mmcif") {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export function readFileAsText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {

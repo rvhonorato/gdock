@@ -23,7 +23,7 @@ Open an [issue](https://codeberg.org/rvhonorato/gdock/issues) with:
 
 - A clear description of the problem
 - Steps to reproduce the behavior
-- Input files (PDB and restraints) if applicable
+- Input files (mmCIF and restraints) if applicable
 - Expected vs actual output
 - Rust version (`rustc --version`) and OS
 
@@ -116,7 +116,7 @@ The setup and the commands are in the
 | `py/` | Python bindings |
 | `wasm/` | WebAssembly bindings |
 | `website/` | gdock.org website |
-| `data/` | Test PDB files |
+| `data/` | Test structure files, as gzipped mmCIF (`.cif.gz`) |
 | `paper/` | JOSS paper draft |
 | `.forgejo/workflows/` | CI and release workflows |
 
