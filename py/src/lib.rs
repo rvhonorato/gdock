@@ -142,8 +142,9 @@ struct RunResult {
 ///     ligand_cif: mmCIF text of the ligand
 ///     receptor_chain: chain of the receptor; needed if the text has more than one chain
 ///     ligand_chain: chain of the ligand; needed if the text has more than one chain
-///     restraints: List of (receptor_resseq, ligand_resseq) pairs, or the path
-///                 of a HADDOCK AIR .tbl file
+///     restraints: List of (receptor_residue, ligand_residue) pairs, each
+///                 residue as CHAIN.NUMBER, or the path of a HADDOCK AIR
+///                 .tbl file
 ///     max_generations: Maximum number of GA generations (default: 250)
 ///     population_size: Number of individuals in the GA population (default: 150)
 ///     ncores: Number of CPU threads for parallel fitness evaluation (default: all available)

@@ -25,7 +25,7 @@ def dock(
     ligand_cif: str,
     receptor_chain: Optional[str] = None,
     ligand_chain: Optional[str] = None,
-    restraints: Optional[Union[list[tuple[int, int]], str]] = None,
+    restraints: Optional[Union[list[tuple[str, str]], str]] = None,
     max_generations: Optional[int] = None,
     population_size: Optional[int] = None,
     ncores: Optional[int] = None,
@@ -45,8 +45,9 @@ def dock(
                         than one chain
         ligand_chain: chain of the ligand; needed if the text has more than
                       one chain
-        restraints: A list of (receptor_resseq, ligand_resseq) pairs, or the
-                    path of a HADDOCK AIR .tbl file.
+        restraints: A list of (receptor_residue, ligand_residue) pairs, each
+                    residue as CHAIN.NUMBER, or the path of a HADDOCK AIR
+                    .tbl file.
         max_generations: Maximum number of GA generations (default: 250)
         population_size: Number of individuals in the GA population (default: 150)
         ncores: Number of CPU threads (default: all available)
@@ -76,15 +77,23 @@ def generate_restraints(
     ligand_chain: Optional[str] = None,
     cutoff: float = 5.0,
     mode: str = "ambig",
-) -> list[tuple[int, int]]:
+) -> list[tuple[str, str]]:
     """Find restraint pairs from the interface of a complex.
+
+    Each residue is CHAIN.NUMBER, so the result is valid input for `dock`.
 
     `mode` is "ambig" (all interface residue pairs) or "unambig" (the closest
     ligand residue for each receptor residue).
     """
 
-def tbl_to_pairs(tbl: str) -> list[tuple[int, int]]:
-    """Parse the text of a HADDOCK AIR .tbl file into restraint pairs."""
+def tbl_to_pairs(
+    tbl: str, receptor_chains: list[str], ligand_chains: list[str]
+) -> list[tuple[str, str]]:
+    """Parse the text of a HADDOCK AIR .tbl file into restraint pairs.
+
+    The segid of a residue is its chain, so the two chain lists say which
+    residue belongs to which partner.
+    """
 
 def contacts(
     receptor_cif: str,

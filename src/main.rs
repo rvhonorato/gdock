@@ -48,26 +48,32 @@ fn main() {
     let receptor_arg = clap::Arg::new("receptor")
         .long("receptor")
         .short('r')
-        .value_name("FILE[:CHAIN]")
-        .help("Receptor mmCIF file, and the chain to read (for example 2oob.cif:A)")
+        .value_name("FILE[:CHAINS]")
+        .help(
+            "Receptor mmCIF file, and the chains to read \
+             (for example 2oob.cif:A or 1a2k.cif:A,B)",
+        )
         .value_parser(input::parse_input)
         .required(true);
 
     let ligand_arg = clap::Arg::new("ligand")
         .long("ligand")
         .short('l')
-        .value_name("FILE[:CHAIN]")
-        .help("Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)")
+        .value_name("FILE[:CHAINS]")
+        .help(
+            "Ligand mmCIF file, and the chains to read \
+             (for example 2oob.cif:B or 1a2k.cif:C,D)",
+        )
         .value_parser(input::parse_input)
         .required(true);
 
     let reference_arg = clap::Arg::new("reference")
         .long("reference")
-        .value_name("FILE:REC_CHAIN:LIG_CHAIN")
+        .value_name("FILE:REC_CHAINS:LIG_CHAINS")
         .value_parser(input::parse_reference)
         .help(
-            "Reference mmCIF complex for the DockQ metrics, with the \
-             chain of each partner (for example 2oob.cif:A:B)",
+            "Reference mmCIF complex for the DockQ metrics, with the chains of \
+             each partner (for example 2oob.cif:A:B or 9qfw.cif:H,L:A,B)",
         );
 
     // Weight arguments (shared by run and score)
@@ -113,7 +119,11 @@ fn main() {
                     clap::Arg::new("restraints")
                         .long("restraints")
                         .value_name("PAIRS")
-                        .help("Comma-separated restraint pairs receptor:ligand (e.g., 10:45,15:50)")
+                        .help(
+                            "Restraint pairs receptor:ligand, separated by commas, each \
+                             residue as CHAIN.NUMBER (for example A.10:B.45,A.15:B.50). \
+                             Also a file of such pairs, or a HADDOCK .tbl file",
+                        )
                         .required(true),
                 )
                 .arg(reference_arg.clone())
@@ -226,7 +236,11 @@ fn main() {
                     clap::Arg::new("restraints")
                         .long("restraints")
                         .value_name("PAIRS")
-                        .help("Comma-separated restraint pairs receptor:ligand (optional)"),
+                        .help(
+                            "Restraint pairs receptor:ligand, as in the run command \
+                             (for example A.10:B.45). Also a file of such pairs, \
+                             or a HADDOCK .tbl file. Optional",
+                        ),
                 )
                 .arg(reference_arg.clone())
                 .args(weight_args),
