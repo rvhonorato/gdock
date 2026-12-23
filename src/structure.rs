@@ -58,6 +58,17 @@ impl Molecule {
             .displace(genes[3], genes[4], genes[5])
     }
 
+    /// The chains that the molecule holds, in atom order, each one time.
+    pub fn chain_ids(&self) -> Vec<String> {
+        let mut chains: Vec<String> = Vec::new();
+        for atom in &self.0 {
+            if !chains.iter().any(|c| c == &atom.chainid) {
+                chains.push(atom.chainid.clone());
+            }
+        }
+        chains
+    }
+
     // Function to compute the center of mass of the molecule
     pub fn center_of_mass(&self) -> (f64, f64, f64) {
         let num_atoms = self.0.len() as f64;
@@ -275,7 +286,7 @@ pub fn read_mmcif(path: &str) -> Result<String, String> {
 /// reads the single chain of the file. This function is not available on
 /// wasm32.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn read_structure(path: &str, chains: &[&str]) -> Result<Molecule, String> {
+pub fn read_structure(path: &str, chains: &[impl AsRef<str>]) -> Result<Molecule, String> {
     cif::read_molecule(&read_mmcif(path)?, path, chains)
 }
 
@@ -295,12 +306,26 @@ pub fn distance(atom1: &Atom, atom2: &Atom) -> f64 {
 }
 
 /// Keep the atoms of the named residues, in file order.
+///
+/// The atoms of a residue follow each other, so the result of the lookup holds
+/// until the residue changes. This runs for each individual of each
+/// generation, and a key needs a new String, so one key per residue is much
+/// cheaper than one key per atom.
 pub fn filter_by_residues(molecule: &Molecule, residues: &HashSet<ResidueId>) -> Molecule {
+    let mut current: Option<(&str, i16, char)> = None;
+    let mut keep = false;
     Molecule(
         molecule
             .0
             .iter()
-            .filter(|atom| residues.contains(&atom.residue_id()))
+            .filter(|atom| {
+                let key = (atom.chainid.as_str(), atom.resseq, atom.icode);
+                if current != Some(key) {
+                    current = Some(key);
+                    keep = residues.contains(&atom.residue_id());
+                }
+                keep
+            })
             .cloned()
             .collect(),
     )
@@ -310,6 +335,9 @@ pub fn filter_by_residues(molecule: &Molecule, residues: &HashSet<ResidueId>) ->
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    /// No chain, with a type: the reader takes any text type.
+    const NO_CHAINS: &[&str] = &[];
 
     #[test]
     fn test_combine_molecules_atom_count() {
@@ -502,6 +530,23 @@ mod tests {
         assert_eq!(filtered.0[0].chainid, "B");
     }
 
+    /// The filter remembers the last residue, so test a file that puts the
+    /// atoms of one residue in two places.
+    #[test]
+    fn filter_by_residues_reads_atoms_of_one_residue_out_of_order() {
+        let mol = Molecule(vec![
+            create_residue_atom("A", 1, 0.0),
+            create_residue_atom("A", 2, 1.0),
+            create_residue_atom("A", 1, 2.0),
+        ]);
+
+        let filter_set = HashSet::from([ResidueId::new("A", 1, ' ')]);
+        let filtered = filter_by_residues(&mol, &filter_set);
+
+        assert_eq!(filtered.0.len(), 2);
+        assert_eq!(filtered.0[1].x, 2.0);
+    }
+
     #[test]
     fn filter_by_residues_with_an_empty_set_keeps_nothing() {
         let mol = Molecule(vec![create_residue_atom("A", 1, 0.0)]);
@@ -590,14 +635,14 @@ mod tests {
     #[test]
     fn read_structure_takes_only_the_first_model() {
         // 1l2y is an NMR file with 38 models. Each model has 304 atoms.
-        let molecule = read_structure("data/1l2y.cif.gz", &[]).unwrap();
+        let molecule = read_structure("data/1l2y.cif.gz", NO_CHAINS).unwrap();
 
         assert_eq!(molecule.0.len(), 304);
     }
 
     #[test]
     fn read_structure_takes_the_only_chain_without_a_name() {
-        let molecule = read_structure("data/1h59_A.cif.gz", &[]).unwrap();
+        let molecule = read_structure("data/1h59_A.cif.gz", NO_CHAINS).unwrap();
 
         assert_eq!(molecule.0.len(), 424);
     }
@@ -612,7 +657,7 @@ mod tests {
 
     #[test]
     fn read_structure_needs_a_chain_when_the_file_has_several() {
-        let error = read_structure("data/2oob.cif.gz", &[]).unwrap_err();
+        let error = read_structure("data/2oob.cif.gz", NO_CHAINS).unwrap_err();
 
         assert!(error.contains("more than one chain"), "{error}");
         assert!(error.contains("data/2oob.cif.gz:A"), "{error}");
@@ -622,7 +667,7 @@ mod tests {
     fn read_structure_rejects_text_that_is_not_mmcif() {
         let pdb =
             "ATOM      1  N   LEU A 929      26.117  -5.693  15.769  1.00 29.81           N\n";
-        let error = cif::read_molecule(pdb, "receptor.pdb", &[]).unwrap_err();
+        let error = cif::read_molecule(pdb, "receptor.pdb", NO_CHAINS).unwrap_err();
 
         assert!(error.contains("mmCIF only"), "{error}");
         assert!(error.contains("gemmi convert"), "{error}");
@@ -653,7 +698,7 @@ mod tests {
     #[test]
     fn read_structure_reports_a_missing_item() {
         let text = "data_x\nloop_\n_atom_site.id\n_atom_site.Cartn_x\n1 1.0\n";
-        let error = cif::read_molecule(text, "x.cif", &[]).unwrap_err();
+        let error = cif::read_molecule(text, "x.cif", NO_CHAINS).unwrap_err();
 
         assert!(error.contains("no label_atom_id item"), "{error}");
     }
@@ -664,7 +709,7 @@ mod tests {
                     _atom_site.label_comp_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n\
                     _atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n\
                     ATOM CA ALA A 1 1.0 abc 3.0\n";
-        let error = cif::read_molecule(text, "x.cif", &[]).unwrap_err();
+        let error = cif::read_molecule(text, "x.cif", NO_CHAINS).unwrap_err();
 
         assert!(error.contains("row 1"), "{error}");
         assert!(error.contains("Cartn_y value 'abc'"), "{error}");
@@ -672,7 +717,7 @@ mod tests {
 
     #[test]
     fn read_structure_reports_a_cif_syntax_error() {
-        let error = cif::read_molecule("data_x\n_t.a 'open\n", "x.cif", &[]).unwrap_err();
+        let error = cif::read_molecule("data_x\n_t.a 'open\n", "x.cif", NO_CHAINS).unwrap_err();
 
         assert!(
             error.contains("x.cif: cannot read the mmCIF file: line 2"),
@@ -682,7 +727,7 @@ mod tests {
 
     #[test]
     fn read_structure_reports_a_missing_file() {
-        let error = read_structure("data/does_not_exist.cif", &[]).unwrap_err();
+        let error = read_structure("data/does_not_exist.cif", NO_CHAINS).unwrap_err();
 
         assert!(error.contains("cannot open the file"), "{error}");
     }

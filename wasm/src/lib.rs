@@ -24,8 +24,8 @@ fn start() {
 /// Read the chains of a partner from mmCIF text. `label` names the input in
 /// the error. No chain means the single chain of the text.
 fn read(cif: &str, chains: &Option<Vec<String>>, label: &str) -> Result<Molecule, JsValue> {
-    let wanted: Vec<&str> = chains.iter().flatten().map(String::as_str).collect();
-    api::read_molecule(cif, label, &wanted).map_err(|e| JsValue::from_str(&e))
+    api::read_molecule(cif, label, chains.as_deref().unwrap_or_default())
+        .map_err(|e| JsValue::from_str(&e))
 }
 
 fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {

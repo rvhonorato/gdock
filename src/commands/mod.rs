@@ -35,7 +35,7 @@ pub(crate) fn out_dir(output_dir: Option<&str>) -> PathBuf {
 
 /// Read the chains of a structure file. Stop the program on an error.
 pub(crate) fn read_or_exit(input: &Input) -> Molecule {
-    or_exit(read_structure(&input.path, &input.chain_refs()))
+    or_exit(read_structure(&input.path, &input.chains))
 }
 
 /// Every input of a command, the two partners of the reference included.
@@ -58,9 +58,12 @@ pub(crate) fn chains_of(input: &Input) -> Vec<String> {
     if !input.chains.is_empty() {
         return input.chains.clone();
     }
-    read_mmcif(&input.path)
-        .and_then(|text| cif::list_chains(&text, &input.path))
-        .unwrap_or_default()
+    file_chains(&input.path).unwrap_or_default()
+}
+
+/// The chains that a file holds.
+fn file_chains(path: &str) -> Result<Vec<String>, String> {
+    cif::list_chains(&read_mmcif(path)?, path)
 }
 
 /// The chains of a file that no partner reads.
@@ -88,7 +91,7 @@ pub(crate) fn warn_about_unused_chains(inputs: &[Input]) {
             }
             false => {
                 let taken = taken.entry(&input.path).or_default();
-                for chain in input.chain_refs() {
+                for chain in input.chains.iter().map(String::as_str) {
                     if !taken.contains(&chain) {
                         taken.push(chain);
                     }
@@ -103,7 +106,7 @@ pub(crate) fn warn_about_unused_chains(inputs: &[Input]) {
         }
         // The file was read before this, so an error here is not new. Stay
         // quiet about it: the reader already reported it.
-        let Ok(in_file) = read_mmcif(path).and_then(|text| cif::list_chains(&text, path)) else {
+        let Ok(in_file) = file_chains(path) else {
             continue;
         };
         let unused = unused_chains(&in_file, &taken);

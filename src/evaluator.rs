@@ -149,19 +149,17 @@ fn calculate_contacts(
     receptor: &structure::Molecule,
     ligand: &structure::Molecule,
 ) -> Vec<Contact> {
-    // The keys of the ligand atoms are read once per receptor atom, so build
-    // them before the loops.
-    let ligand_ids: Vec<ResidueId> = ligand.0.iter().map(|atom| atom.residue_id()).collect();
+    // A key needs a new String, so build one only for an atom pair in
+    // contact. This runs for each individual of each generation.
     let mut native_contacts: Vec<Contact> = Vec::new();
     for atom in &receptor.0 {
-        let res_i = atom.residue_id();
-        for (ref_atom, res_j) in ligand.0.iter().zip(ligand_ids.iter()) {
+        for ref_atom in &ligand.0 {
             let distance = atom.distance_to(ref_atom);
             if distance <= 5.0 {
                 let c = Contact {
-                    res_i: res_i.clone(),
+                    res_i: atom.residue_id(),
                     atom_i: atom.name.to_string(),
-                    res_j: res_j.clone(),
+                    res_j: ref_atom.residue_id(),
                     atom_j: ref_atom.name.to_string(),
                 };
                 native_contacts.push(c);

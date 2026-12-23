@@ -27,13 +27,6 @@ pub struct Input {
     pub chains: Vec<String>,
 }
 
-impl Input {
-    /// The chains in the form that the reader takes.
-    pub fn chain_refs(&self) -> Vec<&str> {
-        self.chains.iter().map(String::as_str).collect()
-    }
-}
-
 /// A reference complex: a file and the chains of each partner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {

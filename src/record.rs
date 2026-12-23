@@ -102,8 +102,8 @@ pub fn read(content: &str, source: &str) -> Result<Record, String> {
     // reject the file is read before them.
     let settings = read_settings(&block, source)?;
     let run = read_run(&block, source)?;
-    let receptor = cif::read_model(&block, source, RECEPTOR_MODEL, &[])?;
-    let start_ligand = cif::read_model(&block, source, LIGAND_MODEL, &[])?;
+    let receptor = cif::read_model(&block, source, RECEPTOR_MODEL)?;
+    let start_ligand = cif::read_model(&block, source, LIGAND_MODEL)?;
     let individuals = read_individuals(&block, source)?;
     if individuals.is_empty() {
         return Err(format!(

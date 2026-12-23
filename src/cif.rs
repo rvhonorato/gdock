@@ -676,25 +676,25 @@ fn resolve_chains<'a>(
 
 /// Read chains of the first model from mmCIF text. The `chains` are
 /// `auth_asym_id` values. An empty slice reads the single chain of the file.
-pub fn read_molecule(content: &str, source: &str, chains: &[&str]) -> Result<Molecule, String> {
+pub fn read_molecule(
+    content: &str,
+    source: &str,
+    chains: &[impl AsRef<str>],
+) -> Result<Molecule, String> {
     let block = first_block(content, source)?;
     let Some(atoms) = atom_rows(&block, source, None)? else {
         return Err(format!("{source}: the file has no ATOM records"));
     };
     let in_file = atoms.chains();
-    let wanted = resolve_chains(&in_file, chains, source)?;
+    let asked: Vec<&str> = chains.iter().map(AsRef::as_ref).collect();
+    let wanted = resolve_chains(&in_file, &asked, source)?;
     molecule_of(&atoms, &wanted, source)
 }
 
-/// Read one model of a parsed block, by its `pdbx_PDB_model_num`. With no
-/// chain, the model gives all of its chains, in the sequence of the file:
-/// a decoy model is then the whole complex.
-pub fn read_model(
-    block: &Block,
-    source: &str,
-    model_num: usize,
-    chains: &[&str],
-) -> Result<Molecule, String> {
+/// Read one model of a parsed block, by its `pdbx_PDB_model_num`. The model
+/// gives all of its chains, in the sequence of the file: a decoy model is
+/// then the whole complex.
+pub fn read_model(block: &Block, source: &str, model_num: usize) -> Result<Molecule, String> {
     let wanted = model_num.to_string();
     let Some(atoms) = atom_rows(block, source, Some(&wanted))? else {
         return Err(format!("{source}: the file has no atom_site category"));
@@ -702,13 +702,7 @@ pub fn read_model(
     if atoms.rows.is_empty() {
         return Err(format!("{source}: the file has no model {model_num}"));
     }
-    let molecule = molecule_of(&atoms, chains, source)?;
-    // The chain list costs another pass over the rows, so build it only to
-    // report that the model does not hold the chains.
-    if molecule.0.is_empty() {
-        resolve_chains(&atoms.chains(), chains, source)?;
-    }
-    Ok(molecule)
+    molecule_of(&atoms, &[], source)
 }
 
 /// The atoms of `rows`, with only the named chains. An empty `wanted` keeps
@@ -933,6 +927,9 @@ impl Molecule {
 mod tests {
     use super::*;
     use crate::structure::read_structure;
+
+    /// No chain, with a type: the reader takes any text type.
+    const NO_CHAINS: &[&str] = &[];
 
     fn one_block(text: &str) -> Block<'_> {
         parse(text).unwrap().into_iter().next().unwrap()
@@ -1181,7 +1178,7 @@ mod tests {
         let molecule = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
 
         let text = molecule.to_cif_string();
-        let copy = read_molecule(&text, "copy.cif", &[]).unwrap();
+        let copy = read_molecule(&text, "copy.cif", NO_CHAINS).unwrap();
 
         assert_eq!(copy.0.len(), molecule.0.len());
         for (a, b) in molecule.0.iter().zip(&copy.0) {
@@ -1216,7 +1213,7 @@ mod tests {
         assert_eq!(fields.last(), Some(&"2"));
 
         // gdock reads the first model only.
-        let copy = read_molecule(&out, "two.cif", &[]).unwrap();
+        let copy = read_molecule(&out, "two.cif", NO_CHAINS).unwrap();
         assert_eq!(copy.0.len(), receptor.0.len());
     }
 

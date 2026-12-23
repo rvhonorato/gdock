@@ -20,16 +20,11 @@ use pyo3::types::PyDict;
 use rayon::ThreadPoolBuilder;
 use serde::Serialize;
 
-/// The chains of a partner, in the form that the library takes. No chain
-/// means the single chain of the text.
-fn chain_refs(chains: &Option<Vec<String>>) -> Vec<&str> {
-    chains.iter().flatten().map(String::as_str).collect()
-}
-
 /// Read the chains of a partner from mmCIF text. `label` names the input in
-/// the error.
+/// the error. No chain means the single chain of the text.
 fn read(cif: &str, chains: &Option<Vec<String>>, label: &str) -> PyResult<Molecule> {
-    api::read_molecule(cif, label, &chain_refs(chains)).map_err(PyValueError::new_err)
+    api::read_molecule(cif, label, chains.as_deref().unwrap_or_default())
+        .map_err(PyValueError::new_err)
 }
 
 /// Convert a serializable value to a Python object through JSON.
@@ -198,13 +193,12 @@ fn run(
                 let content = std::fs::read_to_string(&path).map_err(|e| {
                     PyValueError::new_err(format!("cannot read TBL file '{path}': {e}"))
                 })?;
-                parse_tbl(
-                    &content,
-                    &chain_refs(&receptor_chains),
-                    &chain_refs(&ligand_chains),
-                )
-                .map_err(PyValueError::new_err)?
-                .pairs
+                // The chains of the molecules, not the arguments: a partner
+                // of one chain needs no chain argument, and the `.tbl` reader
+                // drops every pair whose chain it does not know.
+                parse_tbl(&content, &receptor.chain_ids(), &ligand.chain_ids())
+                    .map_err(PyValueError::new_err)?
+                    .pairs
             } else {
                 gdock::restraints::pairs_from_names(r.extract()?).map_err(PyValueError::new_err)?
             }

@@ -2,8 +2,9 @@ use super::{chains_of, or_exit, read_or_exit};
 use crate::input::Input;
 
 // These functions moved to `crate::restraints`, which also builds for wasm32.
-use crate::restraints::{find_ambiguous_pairs, format_pairs, parse_tbl, Pair};
-pub use crate::restraints::{find_interface_pairs, find_unambiguous_pairs};
+use crate::restraints::{
+    find_ambiguous_pairs, find_unambiguous_pairs, format_pairs, parse_tbl, Pair,
+};
 
 /// Generate restraints from interface contacts and print to stdout.
 ///
@@ -75,6 +76,7 @@ pub fn tbl_to_pairs(tbl_file: &str, receptor: &Input, ligand: &Input) -> Vec<Pai
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::restraints::find_interface_pairs;
     use crate::structure::read_structure;
 
     #[test]
