@@ -2,12 +2,14 @@ import { useRef, useState } from "react";
 import { gzipSync, gunzipSync } from "fflate";
 import {
   runDocking,
+  residueName,
   selectModels,
   useChainCif,
   useResidues,
   CRITERIA,
   TERMS,
   type Criterion,
+  type Pair,
   type DockingOutput,
   type SelectionOptions,
   type Structure,
@@ -20,8 +22,11 @@ import { downloadText, readFileAsArrayBufferChunked } from "./utils";
 
 type DockState = 'idle' | 'running' | 'done' | 'error';
 
-/** The version of the saved .gdock files. Version 1 had PDB input. */
-const JOB_VERSION = 3;
+/**
+ * The version of the saved .gdock files. Version 1 had PDB input. Version 4
+ * writes a restraint pair as two residue names, such as ["A.933", "B.6"].
+ */
+const JOB_VERSION = 4;
 
 /** The same default as `gdock select --top`. */
 const DEFAULT_TOP = 5;
@@ -38,7 +43,7 @@ const selectClass = `rounded-lg border border-slate-300 dark:border-slate-600
 export function DockJob() {
   const [receptor, setReceptor] = useState<Structure | null>(null);
   const [ligand, setLigand] = useState<Structure | null>(null);
-  const [pairs, setPairs] = useState<[number, number][]>([]);
+  const [pairs, setPairs] = useState<Pair[]>([]);
   const [selectedRec, setSelectedRec] = useState<number | ''>('');
   const [selectedLig, setSelectedLig] = useState<number | ''>('');
 
@@ -114,7 +119,7 @@ export function DockJob() {
       const buffer = await readFileAsArrayBufferChunked(file);
       const decompressed = gunzipSync(new Uint8Array(buffer));
       const json = JSON.parse(new TextDecoder().decode(decompressed));
-      if (json.version === 1 || json.version === 2) {
+      if (json.version > 0 && json.version < JOB_VERSION) {
         showError('This .gdock file is from an older gdock version. Run the job again.');
         return;
       }
@@ -251,8 +256,13 @@ export function DockJob() {
           <button
             onClick={() => {
               if (selectedRec === '' || selectedLig === '') return;
-              if (pairs.some(([r, l]) => r === selectedRec && l === selectedLig)) return;
-              setPairs((prev) => [...prev, [selectedRec as number, selectedLig as number]]);
+              if (!receptor?.chain || !ligand?.chain) return;
+              const pair: Pair = [
+                residueName(receptor.chain, selectedRec as number),
+                residueName(ligand.chain, selectedLig as number),
+              ];
+              if (pairs.some(([r, l]) => r === pair[0] && l === pair[1])) return;
+              setPairs((prev) => [...prev, pair]);
               setSelectedRec('');
               setSelectedLig('');
             }}

@@ -746,16 +746,16 @@ import init, { list_chains, run_docking, score_structures, select } from "./pkg/
 
 await init();
 
-// The functions take mmCIF text. Give the chain if a text has more than one.
+// The functions take mmCIF text. Give the chains if a text has more than one.
 console.log(list_chains(complexCif)); // ["A", "B"]
 
-const scores = score_structures(complexCif, complexCif, "A", "B", 0.4, 0.05, 3.4);
+const scores = score_structures(complexCif, complexCif, ["A"], ["B"], 0.4, 0.05, 3.4);
 console.log(scores.total);
 
 const pairs = JSON.stringify([["A.933", "B.6"], ["A.936", "B.8"]]);
 
 // Step 1: run. This gives the trace of the run and no model.
-const run = run_docking(complexCif, complexCif, "A", "B", pairs);
+const run = run_docking(complexCif, complexCif, ["A"], ["B"], pairs);
 console.log(run.output); // the run file text
 
 // Step 2: select. The run file holds every individual, so a new criterion
@@ -777,25 +777,23 @@ one chain.
 
 | Function | Python function |
 |---|---|
-| `score_structures(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, w_vdw, w_elec, w_desolv, w_clash?)` | `score` |
-| `run_docking(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `run` |
+| `score_structures(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, w_vdw, w_elec, w_desolv, w_clash?)` | `score` |
+| `run_docking(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `run` |
 | `select(run_cif, criterion?, top?, ordered_by?, fcc_cutoff?, contact_distance?, min_cluster_size?, pool?, source?)` | `select` |
-| `generate_restraints(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, cutoff?, mode?)` | `generate_restraints` |
+| `generate_restraints(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, cutoff?, mode?)` | `generate_restraints` |
 | `tbl_to_pairs(tbl, receptor_chains, ligand_chains)` | `tbl_to_pairs` |
 | `list_chains(cif)` | none |
-| `extract_chain(cif, chain?)` | none |
-| `list_residues(cif, chain?)` | none |
+| `extract_chains(cif, chains?)` | none |
+| `list_residues(cif, chains?)` | none |
 
-`list_chains` gives the chains that have ATOM records. `extract_chain` gives
-the mmCIF text of one chain, for example for a viewer. `list_residues` gives
-the sorted residue numbers (`auth_seq_id`) of one chain.
+`list_chains` gives the chains that have ATOM records. `extract_chains` gives
+the mmCIF text of the given chains, for example for a viewer. `list_residues`
+gives the sorted residue numbers (`auth_seq_id`) of those chains.
 
 The differences from the Python functions are:
 
 - `restraint_pairs_json` is a JSON string, for example
   `'[["A.10","B.5"],["A.22","B.8"]]'`.
-- `tbl_to_pairs` takes the chains of each partner as comma-separated text, for
-  example `"H,L"`, where Python takes a list.
 - `max_generations` and `seed` are `BigInt` values, for example `250n`.
 - Each model also has `ligandCif`, the docked ligand without the receptor.
 - There are no `contacts` and `cluster_contacts` functions.
@@ -860,10 +858,10 @@ The Dock tab saves a job as gzip-compressed JSON (`fflate.gzipSync`):
 
 ```text
 {
-  "version": 3,
+  "version": 4,
   "receptor": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "A" },
   "ligand": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "B" },
-  "restraintPairs": [[933, 6], [936, 8]],
+  "restraintPairs": [["A.933", "B.6"], ["A.936", "B.8"]],
   "selection": { "criterion": "rank", "orderedBy": "score", "top": 5 },
   "result": {
     "generationsRun": 66,
@@ -877,8 +875,9 @@ The Dock tab saves a job as gzip-compressed JSON (`fflate.gzipSync`):
 ```
 
 The filename is `gdock_<8hexchars>.gdock`. The hex characters are a djb2 hash
-of receptor + ligand + restraint pairs. Version 1 files had PDB input, and
-version 2 files had the decoys in `output`. The Dock tab does not load them.
+of receptor + ligand + restraint pairs. Version 1 files had PDB input, version
+2 files had the decoys in `output`, and version 3 files wrote a restraint pair
+as two residue numbers. The Dock tab does not load them.
 
 ### Deployment
 

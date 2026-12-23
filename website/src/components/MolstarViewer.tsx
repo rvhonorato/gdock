@@ -8,12 +8,16 @@ import { Color } from "molstar/lib/mol-util/color";
 import { StructureElement, Structure, Unit } from "molstar/lib/mol-model/structure";
 import { OrderedSet } from "molstar/lib/mol-data/int";
 import "molstar/build/viewer/molstar.css";
+import { parseResidueName, type Pair } from "../hooks/useGdockWasm";
+
+/** A residue of a restraint pair, as the viewer needs it. */
+type Residue = { chain: string; resseq: number };
 
 interface Props {
   receptorCif: string | null;
   ligandCif: string | null;
   height?: number;
-  restraintPairs?: [number, number][];
+  restraintPairs?: Pair[];
 }
 
 // // Orange for receptor restraints, cyan for ligand restraints
@@ -22,8 +26,8 @@ interface Props {
 
 async function highlightRestraints(
   plugin: PluginContext,
-  recResidues: number[],
-  ligResidues: number[],
+  recResidues: Residue[],
+  ligResidues: Residue[],
 ) {
   const { structures } = plugin.managers.structure.hierarchy.current;
 
@@ -35,13 +39,20 @@ async function highlightRestraints(
   for (const { idx, residues } of tasks) {
     if (!structures[idx] || residues.length === 0) continue;
 
-    // Select atoms belonging to the restraint residue numbers
-    const expression = MS.struct.generator.atomGroups({
-      "residue-test": MS.core.set.has([
-        MS.set(...residues),
-        MS.ammp("auth_seq_id"),
-      ]),
-    });
+    // A number alone is not a residue: two chains of one partner may hold
+    // the same number, so each chain gets its own group.
+    const byChain = new Map<string, number[]>();
+    for (const { chain, resseq } of residues) {
+      byChain.set(chain, [...(byChain.get(chain) ?? []), resseq]);
+    }
+    const expression = MS.struct.combinator.merge(
+      [...byChain].map(([chain, numbers]) =>
+        MS.struct.generator.atomGroups({
+          "chain-test": MS.core.rel.eq([MS.ammp("auth_asym_id"), chain]),
+          "residue-test": MS.core.set.has([MS.set(...numbers), MS.ammp("auth_seq_id")]),
+        }),
+      ),
+    );
 
     const comp = await plugin.builders.structure.tryCreateComponentFromExpression(
       structures[idx].cell,
@@ -66,15 +77,20 @@ interface DistanceMeasurement {
   addDistance(a: StructureElement.Loci, b: StructureElement.Loci, params: unknown): Promise<unknown>;
 }
 
-function getCaLoci(structure: Structure, resno: number): StructureElement.Loci | null {
+function getCaLoci(structure: Structure, residue: Residue): StructureElement.Loci | null {
   for (const unit of structure.units) {
     if (!Unit.isAtomic(unit)) continue;
     const { elements } = unit;
-    const { residueAtomSegments, residues, atoms } = unit.model.atomicHierarchy;
+    const { residueAtomSegments, chainAtomSegments, residues, chains, atoms } =
+      unit.model.atomicHierarchy;
     for (let i = 0; i < elements.length; i++) {
       const eIdx = elements[i];
       const rIdx = residueAtomSegments.index[eIdx];
-      if (residues.auth_seq_id.value(rIdx) === resno && atoms.label_atom_id.value(eIdx) === "CA") {
+      if (
+        residues.auth_seq_id.value(rIdx) === residue.resseq &&
+        chains.auth_asym_id.value(chainAtomSegments.index[eIdx]) === residue.chain &&
+        atoms.label_atom_id.value(eIdx) === "CA"
+      ) {
         return StructureElement.Loci(structure, [{ unit, indices: OrderedSet.ofSingleton(i as StructureElement.UnitIndex) }]);
       }
     }
@@ -84,7 +100,7 @@ function getCaLoci(structure: Structure, resno: number): StructureElement.Loci |
 
 async function addRestraintLines(
   plugin: PluginContext,
-  pairs: [number, number][],
+  pairs: Pair[],
 ) {
   if (pairs.length === 0) return;
   const { structures } = plugin.managers.structure.hierarchy.current;
@@ -95,8 +111,8 @@ async function addRestraintLines(
   if (!recStruc || !ligStruc) return;
 
   for (const [recRes, ligRes] of pairs) {
-    const a = getCaLoci(recStruc, recRes);
-    const b = getCaLoci(ligStruc, ligRes);
+    const a = getCaLoci(recStruc, parseResidueName(recRes));
+    const b = getCaLoci(ligStruc, parseResidueName(ligRes));
     if (!a || !b) continue;
     await (plugin.managers.structure.measurement as unknown as DistanceMeasurement).addDistance(a, b, {
       visualParams: {
@@ -179,8 +195,8 @@ export function MolstarViewer({ receptorCif, ligandCif, height = 480, restraintP
 
     // Capture restraint data at effect time (they don't change after docking)
     const pairs = restraintPairs ?? [];
-    const recResidues = pairs.map(p => p[0]);
-    const ligResidues = pairs.map(p => p[1]);
+    const recResidues = pairs.map(p => parseResidueName(p[0]));
+    const ligResidues = pairs.map(p => parseResidueName(p[1]));
 
     async function load() {
       await plugin!.clear();

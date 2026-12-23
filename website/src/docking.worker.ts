@@ -32,7 +32,7 @@ self.onmessage = async (e: MessageEvent) => {
     }
 
     const {
-      receptorCif, ligandCif, receptorChain, ligandChain,
+      receptorCif, ligandCif, receptorChains, ligandChains,
       restraintPairs, maxGenerations, seed, populationSize,
     } = job
     const t0 = performance.now()
@@ -41,8 +41,8 @@ self.onmessage = async (e: MessageEvent) => {
     const run = run_docking(
       receptorCif,
       ligandCif,
-      receptorChain,
-      ligandChain,
+      receptorChains,
+      ligandChains,
       JSON.stringify(restraintPairs ?? []),
       maxGenerations != null ? BigInt(maxGenerations) : undefined,
       seed != null ? BigInt(seed) : undefined,
