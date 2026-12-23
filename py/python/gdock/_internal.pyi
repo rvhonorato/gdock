@@ -5,8 +5,8 @@ from typing import Optional, Union
 def score(
     receptor_cif: str,
     ligand_cif: str,
-    receptor_chain: Optional[str] = None,
-    ligand_chain: Optional[str] = None,
+    receptor_chains: Optional[list[str]] = None,
+    ligand_chains: Optional[list[str]] = None,
     w_vdw: float = 0.4,
     w_elec: float = 0.05,
     w_desolv: float = 3.4,
@@ -14,7 +14,7 @@ def score(
 ) -> dict[str, float]:
     """Score a receptor-ligand complex.
 
-    The inputs are mmCIF text. Give a chain if the text has more than one.
+    The inputs are mmCIF text. Give the chains if the text has more than one.
 
     Returns:
         dict with keys: vdw, elec, desolv, clash, total
@@ -23,8 +23,8 @@ def score(
 def dock(
     receptor_cif: str,
     ligand_cif: str,
-    receptor_chain: Optional[str] = None,
-    ligand_chain: Optional[str] = None,
+    receptor_chains: Optional[list[str]] = None,
+    ligand_chains: Optional[list[str]] = None,
     restraints: Optional[Union[list[tuple[str, str]], str]] = None,
     max_generations: Optional[int] = None,
     population_size: Optional[int] = None,
@@ -41,10 +41,10 @@ def dock(
     Args:
         receptor_cif: mmCIF text of the receptor
         ligand_cif: mmCIF text of the ligand
-        receptor_chain: chain of the receptor; needed if the text has more
-                        than one chain
-        ligand_chain: chain of the ligand; needed if the text has more than
-                      one chain
+        receptor_chains: chains of the receptor, as a list; needed if the
+                         text has more than one chain
+        ligand_chains: chains of the ligand, as a list; needed if the text
+                       has more than one chain
         restraints: A list of (receptor_residue, ligand_residue) pairs, each
                     residue as CHAIN.NUMBER, or the path of a HADDOCK AIR
                     .tbl file.
@@ -73,8 +73,8 @@ def dock(
 def generate_restraints(
     receptor_cif: str,
     ligand_cif: str,
-    receptor_chain: Optional[str] = None,
-    ligand_chain: Optional[str] = None,
+    receptor_chains: Optional[list[str]] = None,
+    ligand_chains: Optional[list[str]] = None,
     cutoff: float = 5.0,
     mode: str = "ambig",
 ) -> list[tuple[str, str]]:
@@ -98,8 +98,8 @@ def tbl_to_pairs(
 def contacts(
     receptor_cif: str,
     ligand_cif: str,
-    receptor_chain: Optional[str] = None,
-    ligand_chain: Optional[str] = None,
+    receptor_chains: Optional[list[str]] = None,
+    ligand_chains: Optional[list[str]] = None,
     cutoff: float = 5.0,
 ) -> list[str]:
     """Compute the sorted inter-chain contacts of a receptor-ligand complex."""

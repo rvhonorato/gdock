@@ -20,16 +20,16 @@ use pyo3::types::PyDict;
 use rayon::ThreadPoolBuilder;
 use serde::Serialize;
 
-/// The chains of a partner, in the form that the library takes. The Python
-/// API still takes one chain: its own form is still to be decided.
-fn chain_refs(chain: Option<&str>) -> Vec<&str> {
-    chain.into_iter().collect()
+/// The chains of a partner, in the form that the library takes. No chain
+/// means the single chain of the text.
+fn chain_refs(chains: &Option<Vec<String>>) -> Vec<&str> {
+    chains.iter().flatten().map(String::as_str).collect()
 }
 
-/// Read one chain of mmCIF text. `label` names the input in the error.
-///
-fn read(cif: &str, chain: Option<&str>, label: &str) -> PyResult<Molecule> {
-    api::read_molecule(cif, label, &chain_refs(chain)).map_err(PyValueError::new_err)
+/// Read the chains of a partner from mmCIF text. `label` names the input in
+/// the error.
+fn read(cif: &str, chains: &Option<Vec<String>>, label: &str) -> PyResult<Molecule> {
+    api::read_molecule(cif, label, &chain_refs(chains)).map_err(PyValueError::new_err)
 }
 
 /// Convert a serializable value to a Python object through JSON.
@@ -45,8 +45,10 @@ fn to_py<T: Serialize>(py: Python<'_>, value: &T) -> PyResult<Py<PyAny>> {
 /// Args:
 ///     receptor_cif: mmCIF text of the receptor
 ///     ligand_cif: mmCIF text of the ligand
-///     receptor_chain: chain of the receptor; needed if the text has more than one chain
-///     ligand_chain: chain of the ligand; needed if the text has more than one chain
+///     receptor_chains: chains of the receptor, as a list; needed if the text
+///                      has more than one chain
+///     ligand_chains: chains of the ligand, as a list; needed if the text has
+///                    more than one chain
 ///     w_vdw: Weight for van der Waals energy (default: 0.4)
 ///     w_elec: Weight for electrostatic energy (default: 0.05)
 ///     w_desolv: Weight for desolvation energy (default: 3.4)
@@ -56,20 +58,20 @@ fn to_py<T: Serialize>(py: Python<'_>, value: &T) -> PyResult<Py<PyAny>> {
 ///     dict with keys: vdw, elec, desolv, clash, total
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_clash=constants::DEFAULT_W_CLASH))]
+#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_clash=constants::DEFAULT_W_CLASH))]
 fn score(
     py: Python<'_>,
     receptor_cif: &str,
     ligand_cif: &str,
-    receptor_chain: Option<&str>,
-    ligand_chain: Option<&str>,
+    receptor_chains: Option<Vec<String>>,
+    ligand_chains: Option<Vec<String>>,
     w_vdw: f64,
     w_elec: f64,
     w_desolv: f64,
     w_clash: f64,
 ) -> PyResult<Py<PyDict>> {
-    let receptor = read(receptor_cif, receptor_chain, "receptor")?;
-    let ligand = read(ligand_cif, ligand_chain, "ligand")?;
+    let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
+    let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
 
     let weights = EnergyWeights::new(w_vdw, w_elec, w_desolv, constants::DEFAULT_W_AIR, w_clash);
     let s = api::score(&receptor, &ligand, &weights);
@@ -140,8 +142,10 @@ struct RunResult {
 /// Args:
 ///     receptor_cif: mmCIF text of the receptor
 ///     ligand_cif: mmCIF text of the ligand
-///     receptor_chain: chain of the receptor; needed if the text has more than one chain
-///     ligand_chain: chain of the ligand; needed if the text has more than one chain
+///     receptor_chains: chains of the receptor, as a list; needed if the text
+///                      has more than one chain
+///     ligand_chains: chains of the ligand, as a list; needed if the text has
+///                    more than one chain
 ///     restraints: List of (receptor_residue, ligand_residue) pairs, each
 ///                 residue as CHAIN.NUMBER, or the path of a HADDOCK AIR
 ///                 .tbl file
@@ -166,13 +170,13 @@ struct RunResult {
 ///     no new run and no input file.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, restraints=None, max_generations=None, population_size=None, ncores=None, seed=None, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_air=constants::DEFAULT_W_AIR, w_clash=constants::DEFAULT_W_CLASH))]
+#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, restraints=None, max_generations=None, population_size=None, ncores=None, seed=None, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_air=constants::DEFAULT_W_AIR, w_clash=constants::DEFAULT_W_CLASH))]
 fn run(
     py: Python<'_>,
     receptor_cif: &str,
     ligand_cif: &str,
-    receptor_chain: Option<&str>,
-    ligand_chain: Option<&str>,
+    receptor_chains: Option<Vec<String>>,
+    ligand_chains: Option<Vec<String>>,
     restraints: Option<pyo3::Bound<'_, pyo3::PyAny>>,
     max_generations: Option<u64>,
     population_size: Option<u64>,
@@ -184,8 +188,8 @@ fn run(
     w_air: f64,
     w_clash: f64,
 ) -> PyResult<Py<PyDict>> {
-    let receptor = read(receptor_cif, receptor_chain, "receptor")?;
-    let ligand = read(ligand_cif, ligand_chain, "ligand")?;
+    let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
+    let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
 
     let pairs: Vec<gdock::restraints::Pair> = match restraints {
         None => vec![],
@@ -196,8 +200,8 @@ fn run(
                 })?;
                 parse_tbl(
                     &content,
-                    &chain_refs(receptor_chain),
-                    &chain_refs(ligand_chain),
+                    &chain_refs(&receptor_chains),
+                    &chain_refs(&ligand_chains),
                 )
                 .map_err(PyValueError::new_err)?
                 .pairs
@@ -225,16 +229,16 @@ fn run(
         pool.install(|| {
             let run = api::dock(receptor, ligand, &pairs, &params);
             // Python gives text, not files, so the inputs have generic names.
-            let input = |name: &str, chain: Option<&str>| Input {
+            let input = |name: &str, chains: &Option<Vec<String>>| Input {
                 path: name.to_string(),
-                chains: chain.into_iter().map(str::to_string).collect(),
+                chains: chains.clone().unwrap_or_default(),
             };
             RunResult {
                 generations_run: run.generations_run,
                 converged_early: run.converged_early,
                 output: run.to_cif(
-                    input("receptor", receptor_chain),
-                    input("ligand", ligand_chain),
+                    input("receptor", &receptor_chains),
+                    input("ligand", &ligand_chains),
                     None,
                 ),
             }
@@ -354,8 +358,10 @@ fn select(
 /// Args:
 ///     receptor_cif: mmCIF text of the receptor, in the bound position
 ///     ligand_cif: mmCIF text of the ligand, in the bound position
-///     receptor_chain: chain of the receptor; needed if the text has more than one chain
-///     ligand_chain: chain of the ligand; needed if the text has more than one chain
+///     receptor_chains: chains of the receptor, as a list; needed if the text
+///                      has more than one chain
+///     ligand_chains: chains of the ligand, as a list; needed if the text has
+///                    more than one chain
 ///     cutoff: Heavy-atom distance cutoff in Å (default: 5.0)
 ///     mode: "ambig" pairs all interface residues of the two chains (default);
 ///           "unambig" gives the closest ligand residue for each receptor residue
@@ -364,17 +370,17 @@ fn select(
 ///     list of (receptor_residue, ligand_residue) pairs, each residue in the
 ///     `A.3` form, valid input for `dock`
 #[pyfunction]
-#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0, mode="ambig"))]
+#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, cutoff=5.0, mode="ambig"))]
 fn generate_restraints(
     receptor_cif: &str,
     ligand_cif: &str,
-    receptor_chain: Option<&str>,
-    ligand_chain: Option<&str>,
+    receptor_chains: Option<Vec<String>>,
+    ligand_chains: Option<Vec<String>>,
     cutoff: f64,
     mode: &str,
 ) -> PyResult<Vec<(String, String)>> {
-    let receptor = read(receptor_cif, receptor_chain, "receptor")?;
-    let ligand = read(ligand_cif, ligand_chain, "ligand")?;
+    let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
+    let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
     let pairs = match mode {
         "ambig" => find_ambiguous_pairs(&receptor, &ligand, cutoff),
         "unambig" => find_unambiguous_pairs(&receptor, &ligand, cutoff),
@@ -412,16 +418,16 @@ fn tbl_to_pairs(
 /// Returns:
 ///     sorted list of contact strings ("chainA resA chainB resB")
 #[pyfunction]
-#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0))]
+#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, cutoff=5.0))]
 fn contacts(
     receptor_cif: &str,
     ligand_cif: &str,
-    receptor_chain: Option<&str>,
-    ligand_chain: Option<&str>,
+    receptor_chains: Option<Vec<String>>,
+    ligand_chains: Option<Vec<String>>,
     cutoff: f64,
 ) -> PyResult<Vec<String>> {
-    let receptor = read(receptor_cif, receptor_chain, "receptor")?;
-    let ligand = read(ligand_cif, ligand_chain, "ligand")?;
+    let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
+    let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
     let mut contacts: Vec<String> = clustering::contacts_between(&receptor, &ligand, cutoff)
         .into_iter()
         .collect();
@@ -511,6 +517,11 @@ ATOM 3 C CA ALA B 1 10.000 0.000 0.000
 ATOM 4 C CA ALA B 2 13.800 0.000 0.000
 ";
 
+    /// One chain, in the form that every chain argument takes.
+    fn chains(chain: &str) -> Option<Vec<String>> {
+        Some(vec![chain.to_string()])
+    }
+
     #[test]
     fn test_score() {
         Python::attach(|py| {
@@ -518,8 +529,8 @@ ATOM 4 C CA ALA B 2 13.800 0.000 0.000
                 py,
                 COMPLEX_CIF,
                 COMPLEX_CIF,
-                Some("A"),
-                Some("B"),
+                chains("A"),
+                chains("B"),
                 0.4,
                 0.05,
                 3.4,
@@ -540,8 +551,8 @@ ATOM 4 C CA ALA B 2 13.800 0.000 0.000
             py,
             COMPLEX_CIF,
             COMPLEX_CIF,
-            Some("A"),
-            Some("B"),
+            chains("A"),
+            chains("B"),
             None,
             Some(generations),
             Some(population),

@@ -514,14 +514,15 @@ pip install gdock
 ```
 
 The functions take the contents of mmCIF files as strings, not file paths.
-If a text has more than one chain, give the chain with `receptor_chain` or
-`ligand_chain`.
+If a text has more than one chain, give the chains with `receptor_chains` or
+`ligand_chains`. Each takes a list, because a partner may hold several
+chains.
 
 ```python
 import gdock
 
 complex_cif = open("2oob.cif").read()
-chains = {"receptor_chain": "A", "ligand_chain": "B"}
+chains = {"receptor_chains": ["A"], "ligand_chains": ["B"]}
 
 # Score a receptor-ligand complex
 scores = gdock.score(complex_cif, complex_cif, **chains)
@@ -554,7 +555,7 @@ result = gdock.run(complex_cif, complex_cif, **chains, restraints="ambig.tbl")
 ### `score`
 
 ```python
-score(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None,
+score(receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None,
       w_vdw=0.4, w_elec=0.05, w_desolv=3.4, w_clash=1.0) -> dict
 ```
 
@@ -567,8 +568,8 @@ the keys `vdw`, `elec`, `desolv`, `clash` and `total`.
 run(
     receptor_cif,
     ligand_cif,
-    receptor_chain=None,
-    ligand_chain=None,
+    receptor_chains=None,
+    ligand_chains=None,
     restraints=None,
     max_generations=None,  # default: 250
     population_size=None,  # default: 150
@@ -660,14 +661,14 @@ of the energy terms of a model is only that close to its `score`.
 
 ### Other functions
 
-- `generate_restraints(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0, mode="ambig")`:
+- `generate_restraints(receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, cutoff=5.0, mode="ambig")`:
   Finds restraint pairs from the interface of a complex in the bound position.
   `mode` is `"ambig"` or `"unambig"`, as in the `restraints` subcommand. The
   result is valid input for `run`.
 - `tbl_to_pairs(tbl, receptor_chains, ligand_chains)`: Converts the text of a
   HADDOCK AIR `.tbl` file into restraint pairs. The segid of a residue is its
   chain, so the two chain lists say which residue belongs to which partner.
-- `contacts(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0)`: Returns the sorted list of
+- `contacts(receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, cutoff=5.0)`: Returns the sorted list of
   the inter-chain contacts of a complex.
 - `cluster_contacts(contact_sets, fcc_cutoff=0.6, min_cluster_size=4)`:
   Clusters models by their fraction of common contacts (FCC). `contact_sets`
@@ -677,8 +678,12 @@ of the energy terms of a model is only that close to its `score`.
 ### Changes in version 3.0.0
 
 - All functions take mmCIF text, not PDB text. The arguments are now
-  `receptor_cif` and `ligand_cif`, with the new `receptor_chain` and
-  `ligand_chain`.
+  `receptor_cif` and `ligand_cif`, with the new `receptor_chains` and
+  `ligand_chains`. Each takes a list of chains.
+- A restraint pair is two residue names, each as `CHAIN.NUMBER`. Replace
+  `[(933, 6)]` with `[("A.933", "B.6")]`.
+- `tbl_to_pairs` takes the chains of each partner, because the segid of a
+  residue says which partner it belongs to.
 - `dock` is removed. The docking is now two steps, as it is on the command
   line: `run` does the genetic algorithm, and `select` picks the models from
   the run file that it writes. Replace `gdock.dock(...)["models"]` with:

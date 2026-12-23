@@ -29,7 +29,7 @@ def complex_cif(ligand_x=(10.0, 13.8)):
 
 
 CIF = complex_cif()
-CHAINS = {"receptor_chain": "A", "ligand_chain": "B"}
+CHAINS = {"receptor_chains": ["A"], "ligand_chains": ["B"]}
 # The chains are in contact in this position.
 CLOSE = complex_cif(ligand_x=(7.0, 10.8))
 
@@ -83,7 +83,7 @@ def test_score_total_includes_clash():
     assert with_clash["total"] == with_clash["clash"]
 
 
-def test_a_text_with_two_chains_needs_a_chain():
+def test_a_text_with_two_chains_needs_the_chains():
     with pytest.raises(ValueError, match="chain"):
         gdock.score(CIF, CIF)
 
@@ -100,7 +100,7 @@ def test_a_text_with_one_chain_needs_no_chain():
 
 
 def test_run():
-    result = run(restraints=[(1, 1)], max_generations=2, seed=1)
+    result = run(restraints=[("A.1", "B.1")], max_generations=2, seed=1)
     assert set(result.keys()) == {"generationsRun", "convergedEarly", "output"}
     assert result["generationsRun"] >= 1
     assert isinstance(result["convergedEarly"], bool)
@@ -191,9 +191,9 @@ def real_run_file():
     return gdock.run(
         text,
         text,
-        receptor_chain="A",
-        ligand_chain="B",
-        restraints=[(933, 6)],
+        receptor_chains=["A"],
+        ligand_chains=["B"],
+        restraints=[("A.933", "B.6")],
         max_generations=12,
         population_size=30,
         seed=1,
@@ -256,7 +256,7 @@ def test_run_energy_weights():
         "w_air": 0.1,
         "w_clash": 3.0,
     }
-    text = run(restraints=[(933, 6), (936, 8)], max_generations=3, seed=1, **weights)[
+    text = run(restraints=[("A.933", "B.6"), ("A.936", "B.8")], max_generations=3, seed=1, **weights)[
         "output"
     ]
     m = gdock.select(text, top=1)["models"][0]
@@ -265,7 +265,7 @@ def test_run_energy_weights():
     # back, so the sum of the rounded terms is not the rounded score.
     assert m["score"] == pytest.approx(expected, abs=1e-3)
 
-    default = run(restraints=[(933, 6), (936, 8)], max_generations=3, seed=1)["output"]
+    default = run(restraints=[("A.933", "B.6"), ("A.936", "B.8")], max_generations=3, seed=1)["output"]
     assert gdock.select(default, top=1)["models"][0]["score"] != m["score"]
 
 
@@ -306,20 +306,21 @@ def test_run_restraints_as_tbl_file(tmp_path):
 
 
 def test_run_restraints_tbl_equals_pairs(tmp_path):
-    # Bidirectional TBL with resid 1 A ↔ resid 1 B should produce the same pairs as [(1, 1)].
+    # A two-way TBL of resid 1 A and resid 1 B gives the same pairs as
+    # [("A.1", "B.1")].
     tbl_file = tmp_path / "ambig.tbl"
     tbl_file.write_text(
         "assign (resid 1 and segid A) (resid 1 and segid B) 2.0 2.0 0.0\n"
         "assign (resid 1 and segid B) (resid 1 and segid A) 2.0 2.0 0.0\n"
     )
-    r_pairs = run(restraints=[(1, 1)], max_generations=2, seed=1)
+    r_pairs = run(restraints=[("A.1", "B.1")], max_generations=2, seed=1)
     r_tbl = run(restraints=str(tbl_file), max_generations=2, seed=1)
     assert r_pairs["output"] == r_tbl["output"]
 
 
 def test_run_invalid_cif_raises():
     with pytest.raises(ValueError):
-        gdock.run("not a cif", CIF, ligand_chain="B")
+        gdock.run("not a cif", CIF, ligand_chains=["B"])
 
 
 def test_run_missing_tbl_file_raises():
@@ -330,8 +331,8 @@ def test_run_missing_tbl_file_raises():
 def test_generate_restraints_modes():
     ambig = gdock.generate_restraints(CLOSE, CLOSE, **CHAINS, cutoff=5.0)
     unambig = gdock.generate_restraints(CLOSE, CLOSE, **CHAINS, cutoff=5.0, mode="unambig")
-    assert ambig == [(2, 1)]
-    assert unambig == [(2, 1)]
+    assert ambig == [("A.2", "B.1")]
+    assert unambig == [("A.2", "B.1")]
     assert gdock.generate_restraints(CIF, CIF, **CHAINS, cutoff=5.0) == []
 
 
@@ -345,7 +346,7 @@ def test_tbl_to_pairs():
         "assign (resid 1 and segid A) (resid 1 and segid B) 2.0 2.0 0.0\n"
         "assign (resid 1 and segid B) (resid 1 and segid A) 2.0 2.0 0.0\n"
     )
-    assert gdock.tbl_to_pairs(tbl) == [(1, 1)]
+    assert gdock.tbl_to_pairs(tbl, ["A"], ["B"]) == [("A.1", "B.1")]
 
 
 def test_contacts_and_cluster_contacts():
