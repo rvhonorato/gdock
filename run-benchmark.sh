@@ -6,8 +6,8 @@
 set -euo pipefail
 
 ROOT_DIR="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "$0")" && pwd)}"
-BINARY_DIR="${BENCHMARK_DIR}/binary"
 BENCHMARK_DIR="${ROOT_DIR}/benchmark"
+BINARY_DIR="${BENCHMARK_DIR}/binary"
 
 echo "===== Step 0: Build one binary for each tag ====="
 "${BENCHMARK_DIR}/build_binaries.sh"
@@ -33,11 +33,15 @@ for binary in "${BINARY_DIR}"/gdock-*; do
   echo "--- Step 3: Run the docking ---"
   python3 02_run_benchmark.py "${SLURM_CPUS_PER_TASK:-}"
   echo
+
+  echo "--- Step 4: Collect the metrics ---"
+  python3 03_extract_results.py
+  echo
+
   if command -v Rscript &>/dev/null; then
-    Rscript 03_extract_results.R
     Rscript 04_plot_results.R
   else
-    echo "WARNING: Rscript not found on PATH, skipping result extraction and plotting"
+    echo "WARNING: Rscript not found on PATH, skipping the plots"
   fi
 
   echo "===== Done: results written to results/${GDOCK_VERSION}/ ====="

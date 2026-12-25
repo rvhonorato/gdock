@@ -1,31 +1,23 @@
 #!/usr/bin/env python3
 """Write the interface restraints of every benchmark case.
 
-Each gdock version takes its own input: gdock 2 reads PDB and names a residue
-by its number alone (39:47), gdock 3 reads mmCIF and names it by chain and
-number (A.39:B.47). The script reads what the binary accepts from its own help
-text, so a new version needs no change here.
+gdock 3 reads mmCIF and names a residue by chain and number (A.39:B.47), so the
+restraints of a case hold for one version family only. The mode is "unambig",
+which keeps one partner for each anchor residue: the calibrated setting of the
+benchmark.
 
 Usage: 01_generate_restraints.py [cutoff]
   cutoff: contact distance in Angstrom (default 5.0). GDOCK_VERSION names the
           binary in binary/.
 
-The restraints go to data/<case>/<version>/restraints.txt, one version at a
-time. The script is safe to run again: it skips a case that is finished.
+The restraints go to data/<case>/<version>/restraints.txt. The script is safe
+to run again: it skips a case that is finished.
 """
 
 import subprocess
 import sys
 
-from common import (
-    Case,
-    Gdock,
-    all_cases,
-    find_binary,
-    gdock_version,
-    log,
-    start_logging,
-)
+from common import Case, all_cases, find_binary, gdock_version, log, start_logging
 
 DEFAULT_CUTOFF = "5.0"
 
@@ -37,11 +29,11 @@ def cutoff_from(argv: list[str]) -> str:
     return DEFAULT_CUTOFF
 
 
-def generate(gdock: Gdock, case: Case, cutoff: str) -> tuple[bool, str]:
+def generate(binary: str, case: Case, cutoff: str) -> tuple[bool, str]:
     """Write the restraints of one case. Give the result and the output."""
-    receptor, ligand = case.partners(gdock)
+    receptor, ligand = case.partners()
     argv = [
-        str(gdock.path),
+        binary,
         "restraints",
         "--receptor",
         receptor,
@@ -49,9 +41,9 @@ def generate(gdock: Gdock, case: Case, cutoff: str) -> tuple[bool, str]:
         ligand,
         "--cutoff",
         cutoff,
+        "--mode",
+        "unambig",
     ]
-    if gdock.has_mode:
-        argv += ["--mode", "unambig"]
 
     done = subprocess.run(argv, capture_output=True, text=True, check=False)
     if done.returncode != 0:
@@ -68,32 +60,20 @@ def main() -> None:
     start_logging()
 
     version = gdock_version()
-    gdock = Gdock(find_binary(version), "restraints")
+    binary = str(find_binary(version))
     cutoff = cutoff_from(sys.argv[1:])
 
-    log.info("Generating restraints with gdock %s, cutoff=%sA", version, cutoff)
-    log.info(
-        "Input: %s, chains: %s, mode: %s\n",
-        gdock.input_format,
-        gdock.chain_form,
-        "unambig" if gdock.has_mode else "default",
-    )
+    log.info("Generating restraints with gdock %s, cutoff=%sA\n", version, cutoff)
 
     for case in all_cases(version):
         if case.restraints.is_file():
             log.info("  %s: already done, skipping", case.name)
             continue
-        if not case.has_partners(gdock):
+        if not case.has_partners():
             log.info("  %s: SKIPPED (missing files)", case.name)
             continue
-        if gdock.takes_one_chain_only(case.receptor_chains, case.ligand_chains):
-            log.info(
-                "  %s: SKIPPED (this version takes one chain for each partner)",
-                case.name,
-            )
-            continue
 
-        ok, output = generate(gdock, case, cutoff)
+        ok, output = generate(binary, case, cutoff)
         if not ok:
             log.error("  %s: FAILED (%s)", case.name, output)
             continue

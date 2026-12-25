@@ -9,9 +9,12 @@
 # otherwise capture the older single-crate tags. The copies share one build
 # directory, so the dependencies are compiled once.
 #
+# The benchmark runs gdock 3 only, so the default list holds the v3 tags. Name
+# other tags on the command line if you need them.
+#
 # Usage:
-#   ./build_binaries.sh                 # every v* tag
-#   ./build_binaries.sh v2.2.0 v3.0.0   # only these tags
+#   ./build_binaries.sh                 # every v3* tag
+#   ./build_binaries.sh v3.0.0-rc.1     # only these tags
 
 set -euo pipefail
 
@@ -24,11 +27,11 @@ trap 'rm -rf "$SRC_DIR"' EXIT
 
 tags=("$@")
 if [[ ${#tags[@]} -eq 0 ]]; then
-  mapfile -t tags < <(git -C "$ROOT" tag --list 'v*' --sort=v:refname)
+  mapfile -t tags < <(git -C "$ROOT" tag --list 'v3*' --sort=v:refname)
 fi
 
 if [[ ${#tags[@]} -eq 0 ]]; then
-  echo "ERROR: no v* tag found"
+  echo "ERROR: no v3* tag found"
   exit 1
 fi
 
@@ -53,7 +56,7 @@ for tag in "${tags[@]}"; do
     continue
   fi
 
-  # gdock 1 was a Python program, so its tags have no Cargo.toml.
+  # A tag of gdock 1 has no Cargo.toml: it was a Python program.
   if ! git -C "$ROOT" cat-file -e "$tag:Cargo.toml" 2>/dev/null; then
     echo "  $tag: no Cargo.toml, skipping"
     ((++skipped))

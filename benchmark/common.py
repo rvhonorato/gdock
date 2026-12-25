@@ -1,14 +1,14 @@
 """Parts that the benchmark steps share.
 
-Each gdock version takes its own input, so a step reads from the help text of
-the binary what it accepts. A new version then needs no change in the steps.
+The benchmark runs gdock 3 only: mmCIF input, the chains of each partner in the
+argument (receptor.cif:A,B), and restraints that name a residue by chain and
+number (A.39:B.47).
 """
 
 import gzip
 import logging
 import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -42,49 +42,6 @@ def find_binary(version: str) -> Path:
     return binary
 
 
-class Gdock:
-    """One gdock binary, and the input forms that one of its commands takes."""
-
-    def __init__(self, path: Path, command: str) -> None:
-        """Read the help text of the binary to learn what the command takes."""
-        self.path = path
-        self.command = command
-        main_help = self.help()
-        command_help = self.help(command)
-
-        # "many": FILE:A,B   "one": FILE:A, so a multi-chain partner has no
-        # input form.   "none": gdock 2, which reads the whole file.
-        if "FILE[:CHAINS]" in command_help:
-            self.chain_form = "many"
-        elif "FILE[:CHAIN]" in command_help:
-            self.chain_form = "one"
-        else:
-            self.chain_form = "none"
-
-        self.input_format = "pdb" if self.chain_form == "none" else "cif"
-
-        # gdock 3 writes the run file only, and "select" writes the models.
-        self.has_select = any(
-            line.strip().startswith("select ") for line in main_help.splitlines()
-        )
-
-        # "unambig" keeps one partner for each anchor residue, which is the
-        # calibrated setting of the benchmark. Older versions have the
-        # cross-product only.
-        self.has_mode = "--mode" in command_help
-
-    def help(self, command: str | None = None) -> str:
-        """Give the help text of the binary, or of one of its commands."""
-        argv = [str(self.path)] + ([command] if command else []) + ["--help"]
-        return subprocess.run(argv, capture_output=True, text=True, check=False).stdout
-
-    def takes_one_chain_only(self, receptor_chains: str, ligand_chains: str) -> bool:
-        """Say if a partner of this case has more chains than the version takes."""
-        return self.chain_form == "one" and (
-            "," in receptor_chains or "," in ligand_chains
-        )
-
-
 class Case:
     """One benchmark case: its input files, its chains and its restraints."""
 
@@ -92,6 +49,8 @@ class Case:
         """Read the chains that step 00 wrote for the case."""
         self.directory = directory
         self.name = directory.name
+        self.receptor = directory / "receptor.cif"
+        self.ligand = directory / "ligand.cif"
         self.restraints = directory / version / "restraints.txt"
         chains_file = directory / "chains.txt"
         lines = chains_file.read_text().splitlines() if chains_file.is_file() else []
@@ -115,39 +74,23 @@ class Case:
         """Give a measure of the work of the case, to run the big ones first."""
         return self.atoms("receptor") + self.atoms("ligand") + self.restraint_pairs()
 
-    def partners(self, gdock: Gdock) -> tuple[str, str]:
-        """Give the receptor and ligand arguments for this version."""
-        receptor = self.directory / f"receptor.{gdock.input_format}"
-        ligand = self.directory / f"ligand.{gdock.input_format}"
-        if gdock.chain_form == "none":
-            return str(receptor), str(ligand)
+    def partners(self) -> tuple[str, str]:
+        """Give the receptor and ligand arguments, with the chains of each."""
         return (
-            f"{receptor}:{self.receptor_chains}",
-            f"{ligand}:{self.ligand_chains}",
+            f"{self.receptor}:{self.receptor_chains}",
+            f"{self.ligand}:{self.ligand_chains}",
         )
 
-    def reference(self, gdock: Gdock) -> str:
-        """Give the reference argument for this version.
+    def reference(self) -> str:
+        """Give the reference argument: the file, then the chains of each partner."""
+        return (
+            f"{self.directory / 'reference.cif'}"
+            f":{self.receptor_chains}:{self.ligand_chains}"
+        )
 
-        gdock 2 reads a reference PDB file of the two partners concatenated.
-        gdock 3 reads the mmCIF file and the chains of each partner.
-        """
-        if gdock.input_format == "pdb":
-            reference = self.directory / "reference.pdb"
-            if not reference.is_file():
-                with reference.open("wb") as out:
-                    for name in ("receptor.pdb", "ligand.pdb"):
-                        out.write((self.directory / name).read_bytes())
-            return str(reference)
-        reference = self.directory / "reference.cif"
-        return f"{reference}:{self.receptor_chains}:{self.ligand_chains}"
-
-    def has_partners(self, gdock: Gdock) -> bool:
+    def has_partners(self) -> bool:
         """Say if the two input files of the case are there."""
-        return all(
-            (self.directory / f"{partner}.{gdock.input_format}").is_file()
-            for partner in ("receptor", "ligand")
-        )
+        return self.receptor.is_file() and self.ligand.is_file()
 
 
 def all_cases(version: str) -> list[Case]:
