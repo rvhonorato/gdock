@@ -4,9 +4,10 @@ In this document, "AI" refers to generative AI tools, such as large language
 models (LLMs). These tools can write, edit, and review code, make images, or
 write text that reads like human communication.
 
-This policy applies to all contributors, maintainers included. It applies to
-all parts of this repository: the core crate, the Python and WebAssembly
-bindings, the website, and the documentation.
+gdock has one maintainer, who writes as "I" below. This policy applies to all
+contributors, the maintainer included. It applies to all parts of this
+repository: the core crate, the Python and WebAssembly bindings, the website,
+and the documentation.
 
 ## Responsibility
 
@@ -15,39 +16,44 @@ for code that you wrote and for code that an AI tool generated.
 
 You must understand the code that you submit, and the related code that is
 already in gdock. You must be able to explain your contribution without the
-help of an AI tool. We do not accept a patch that its author cannot explain.
+help of an AI tool. I do not accept a patch that its author cannot explain.
 
-## Human-Written Majority
+This is the main rule of this policy. A tool wrote the first draft, or a
+person did; either way, a person answers for the result. I do not count the
+lines that a tool wrote.
+
+## The Codeberg rule
 
 gdock is hosted on [Codeberg](https://codeberg.org/rvhonorato/gdock). The
 [Codeberg Terms of Use](https://codeberg.org/Codeberg/org/src/branch/main/TermsOfUse.md)
-(§ 2 (1) 7) do not permit projects that mostly consist of AI-generated code.
-The reasons are the unclear copyright status of such code and the few
-safeguards against harmful code.
+(§ 2 (1) 7) do not permit projects that mostly consist of code written by
+generative AI tools. The reasons are the unclear copyright status of such code
+and the few safeguards against harmful code. The rule applies to the code of
+the project as a whole, not to one patch.
 
-gdock obeys this rule, and we agree with these reasons. AI tools can help you
-with a contribution, but they must not be its primary author. We reject pull
-requests that are fully or mostly AI-generated.
+I answer for the balance of this repository under that rule. If the balance
+ever moves outside it, the answer is to say so and to move the project, not to
+hide the AI use.
 
 ## Disclosure
 
-You must tell us in the pull request if you used AI to help you. If you did,
+You must tell me in the pull request if you used AI to help you. If you did,
 give this information:
 
 - The tools that you used.
 - How you used them.
 - Which code or text is AI-generated.
 
-We reject pull requests that do not include this disclosure.
+Disclosed AI use is acceptable. Hidden AI use is not.
 
 ## Code Quality
 
 gdock is scientific software. A change that looks correct can still give
-incorrect docking results. Thus, we expect each contribution to include tests
-and to pass the checks in [CONTRIBUTING.md](CONTRIBUTING.md).
+incorrect docking results. Thus, each contribution must include tests and must
+pass the checks in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-We reject pull requests that we consider to be "AI slop". Do not use the time
-of the maintainers to review code that you did not examine first.
+Read your contribution line by line before you send it. Do not use my review
+as your first one.
 
 ## Copyright
 
@@ -57,31 +63,45 @@ your code under the same license. Thus, you must have the right to release
 all the code that you submit under 0BSD.
 
 AI-generated code can infringe copyright. It is your responsibility to make
-sure that your contribution does not. We can reject any pull request,
+sure that your contribution does not. I can reject any pull request,
 AI-generated or not, if its copyright status is not clear.
 
 ## Communication
 
-Do not let AI speak for you when you communicate with the maintainers. This
-applies to issues, pull request descriptions, review replies, and discussions.
-Write them yourself.
+This section is not negotiable. I accept AI use in code; I do not accept it in
+the words that you send me.
 
-You can use AI for translation or to correct grammar. Human-to-human
-communication is necessary for an open source community.
+Do not let AI speak for you when you write to me. This applies to issues, pull
+request descriptions, review replies, and discussions. Write them yourself.
+
+I dismiss, with no answer and no further review, any issue, pull request text
+or comment that I suspect an AI wrote. I decide that by reading it, and I do
+not discuss the decision.
+
+This holds whatever the contribution is worth. If the code is excellent and the
+words around it are not yours, I close the issue or the pull request anyway.
+Human contact comes first, and I would rather lose the patch than read a
+machine. If it happens to your text, write to me again in your own words.
+
+You can use AI to translate your own words, or to correct their grammar.
+Human-to-human communication is necessary for an open source community.
 
 ## AI Agents
 
-An AI agent must not open issues or pull requests, and must not post comments,
-without a human in control. A human must examine all generated code and submit
-the pull request, as the "Responsibility" section requires.
+An agent can write code, tests and documentation in a working tree. A human
+must read that work, run the checks, and submit it, as the "Responsibility"
+section requires.
 
-See [AGENTS.md](AGENTS.md) for the instructions that we give to AI agents.
+An agent must not open issues or pull requests, and must not post comments.
+It must not present itself as a human.
+
+See [AGENTS.md](AGENTS.md) for the instructions that I give to AI agents.
 
 ## Enforcement
 
-The maintainers make the final decision on whether a contribution obeys this
-policy. If a contribution does not obey this policy, we close it and tell you
-why. Repeated violations can result in a ban from the project.
+I decide each case on its own merits, and I tell you why. This policy states
+what I expect; it is not a list of automatic rejections. The one exception is
+the "Communication" section, where the dismissal is automatic.
 
 ## Other Resources
 
@@ -95,6 +115,7 @@ problems that AI contributions cause:
 
 ## Acknowledgements
 
-This policy is based on the AI policy of
-[pdb-tools](https://github.com/haddocking/pdb-tools/pull/193), which is based
-on the NumPy and SciPy policies. It also follows the Codeberg Terms of Use.
+This policy is based on the
+[AI policy of pdb-tools](https://github.com/haddocking/pdb-tools/blob/master/AI_POLICY.md),
+which credits the SciPy and NumPy policies. It also follows the Codeberg Terms
+of Use.
