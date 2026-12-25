@@ -168,8 +168,9 @@ def main() -> None:
 
     log.info("Done! %d complexes converted in %s/", converted, DECOY_DIR)
     if failed:
-        log.error("FAILED: %d complexes: %s", len(failed), " ".join(failed))
-        sys.exit(1)
+        # A bad archive comes from the decoy set, so we can do nothing about
+        # it. Warn and go on, or one bad complex stops the full calibration.
+        log.warning("SKIPPED: %d complexes: %s", len(failed), " ".join(failed))
 
 
 if __name__ == "__main__":
