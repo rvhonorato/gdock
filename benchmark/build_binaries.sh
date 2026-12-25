@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build one gdock binary for each version tag, for the benchmark and the
-# calibration. The binaries go to benchmark/binary/gdock-<tag>, where the
-# scripts of benchmark/ and calibration/ look for them.
+# calibration. The binaries go to benchmark/binary/gdock-<tag>, where both
+# pipelines look for them.
 #
 # Each tag is built from a copy of its tree in a temporary directory, so the
 # working tree and the index of the repository are never touched. The copy must

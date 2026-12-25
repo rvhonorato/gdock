@@ -12,7 +12,7 @@ the weight sets. That takes seconds for the whole grid, so it needs no cluster.
 Usage: GDOCK_VERSION=v3.0.0-rc.2 calibrate.py grid
 
 Reads results/<version>/raw_energies.tsv, and writes grid_search_results.tsv
-and optimized_weights.json beside it.
+and optimized_weights.json beside it. The clash step reads that table.
 """
 
 import json
@@ -67,19 +67,26 @@ def weight_sets() -> np.ndarray:
     return np.vstack([values.ravel() for values in mesh])
 
 
-def ranks_of(
+def search(
     complexes: list[tuple[str, np.ndarray, int]], weights: np.ndarray
-) -> np.ndarray:
-    """Give the rank of the near-native decoy, for each complex and weight set.
+) -> tuple[np.ndarray, np.ndarray]:
+    """Give, for each complex and weight set, the rank of the near-native decoy
+    and the clash count of the decoy that scores best.
 
     A decoy that scores the same as the near-native one does not push it down,
-    so a tie gives the near-native decoy the better rank.
+    so a tie gives the near-native decoy the better rank. The clash count says
+    what the weights accept at the top of the list: weights that rank well but
+    pick a decoy full of clashes are a bad trade.
     """
-    ranks = np.empty((len(complexes), weights.shape[1]), dtype=np.int32)
+    shape = (len(complexes), weights.shape[1])
+    ranks = np.empty(shape, dtype=np.int32)
+    clashes = np.empty(shape, dtype=np.float64)
+    clash_column = TERMS.index("clash")
     for row, (_, terms, native) in enumerate(complexes):
         scores = terms @ weights
         ranks[row] = 1 + (scores < scores[native]).sum(axis=0)
-    return ranks
+        clashes[row] = terms[scores.argmin(axis=0), clash_column]
+    return ranks, clashes
 
 
 def report(best: dict[str, float], tops: dict[int, float]) -> None:
@@ -91,6 +98,7 @@ def report(best: dict[str, float], tops: dict[int, float]) -> None:
         log.info("  Top%-3d        %.2f%%", top, tops[top])
     log.info("  Mean rank:    %.1f", best["mean_rank"])
     log.info("  Median rank:  %.1f", best["median_rank"])
+    log.info("  Mean clashes of the best decoy: %.1f", best["mean_top1_clash"])
 
 
 def write_table(path: Path, weights: np.ndarray, columns: dict, order) -> None:
@@ -110,10 +118,11 @@ def main() -> None:
     weights = weight_sets()
     log.info("%d complexes, %d weight sets", len(complexes), weights.shape[1])
 
-    ranks = ranks_of(complexes, weights)
+    ranks, clashes = search(complexes, weights)
     columns = {f"top{top}": 100 * (ranks <= top).mean(axis=0) for top in TOPS}
     columns["mean_rank"] = ranks.mean(axis=0)
     columns["median_rank"] = np.median(ranks, axis=0)
+    columns["mean_top1_clash"] = clashes.mean(axis=0)
 
     # The highest top 50 wins. A tie goes to the higher top 20, then top 10,
     # then top 5, and last to the lower mean rank.
@@ -133,6 +142,7 @@ def main() -> None:
     }
     best["mean_rank"] = float(columns["mean_rank"][first])
     best["median_rank"] = float(columns["median_rank"][first])
+    best["mean_top1_clash"] = float(columns["mean_top1_clash"][first])
     tops = {top: float(columns[f"top{top}"][first]) for top in TOPS}
     report(best, tops)
 
@@ -148,6 +158,7 @@ def main() -> None:
                     **{f"top{top}_percent": tops[top] for top in TOPS},
                     "mean_rank": best["mean_rank"],
                     "median_rank": best["median_rank"],
+                    "mean_top1_clash": best["mean_top1_clash"],
                 },
                 "method": "grid_search",
                 "n_complexes": len(complexes),
