@@ -6,7 +6,7 @@ which keeps one partner for each anchor residue: the calibrated setting of the
 benchmark. Every gdock 3 binary writes the same restraints, so the file holds
 for all of them.
 
-Usage: 01_generate_restraints.py
+Usage: benchmark.py restraints
   GDOCK_VERSION names the binary in binary/.
 
 The restraints go to data/<case>/restraints.txt. The script is safe to run

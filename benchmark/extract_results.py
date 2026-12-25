@@ -6,7 +6,7 @@ DuckDB and its "mmcif" community extension. In models.cif of each case,
 _gdock_model names the selected models, _gdock_individual holds their metrics,
 and _gdock_run holds the settings of the run.
 
-Usage: 03_extract_results.py
+Usage: benchmark.py extract
   GDOCK_VERSION names the version directory under results/.
 
 Output:
@@ -127,7 +127,7 @@ def main() -> None:
     directory = results_dir(version)
     models = sorted(directory.glob("*/models.cif.gz"))
     if not models:
-        sys.exit(f"ERROR: no models.cif.gz under {directory}/. Run step 02 first.")
+        sys.exit(f"ERROR: no models.cif.gz under {directory}/. Run: benchmark.py run")
 
     log.info("Cases found: %d", len(models))
     run_sql(read_query(models) + write_query(directory))

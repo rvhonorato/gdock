@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Compare the benchmark of every version that has a report.
 
-The script reads results/<version>/benchmark.json, which step 04 wrote, and
+The script reads results/<version>/benchmark.json, which the report step wrote, and
 prints one row for each version. It writes the same rows as CSV, so the website
 can show the history of the versions.
 
-Usage: 05_compare_versions.py
+Usage: benchmark.py compare
 
 Input:  results/<version>/benchmark.json
 Output: results/comparison.csv
@@ -69,7 +69,7 @@ def main() -> None:
     rows = read_reports()
     if not rows:
         log.error(
-            "No benchmark.json found under %s/. Run 04_report_results.py.",
+            "No benchmark.json found under %s/. Run: benchmark.py report",
             RESULTS_DIR,
         )
         return

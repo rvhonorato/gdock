@@ -3,9 +3,9 @@
 
 A docking is two steps, so each case runs twice: "gdock run" writes the run
 file, and "gdock select" writes the models from it. The metrics stay in the
-files, and step 03 reads them with DuckDB.
+files, and the extract step reads them with DuckDB.
 
-Usage: 02_run_benchmark.py
+Usage: benchmark.py run
   GDOCK_VERSION names the binary in binary/. SLURM_CPUS_PER_TASK gives the
   processors of each run; without it, the CPUs of the machine less 2.
 
@@ -13,7 +13,6 @@ The script is safe to run again: it skips a case that is finished. If the run
 file is there but the models are not, it only runs the select step again.
 """
 
-import os
 import subprocess
 import time
 from pathlib import Path
@@ -25,19 +24,12 @@ from common import (
     find_binary,
     gdock_version,
     log,
+    nproc_of,
     results_dir,
     start_logging,
 )
 
 TIMING_COLUMNS = ("complex", "time_s", "rec_atoms", "lig_atoms", "restraints", "nproc")
-
-
-def nproc_of() -> int:
-    """Give the processors of one run: the Slurm share, or all but two."""
-    slurm = os.environ.get("SLURM_CPUS_PER_TASK", "").strip()
-    if slurm:
-        return int(slurm)
-    return max(1, (os.cpu_count() or 3) - 2)
 
 
 def run_file(output_dir: Path) -> Path | None:
@@ -50,7 +42,7 @@ def run_file(output_dir: Path) -> Path | None:
 def select(binary: str, output_dir: Path, log_file: Path) -> bool:
     """Write the models of one case from its run file, and pack them.
 
-    Viewers read the .gz form, and step 03 reads models.cif.gz.
+    Viewers read the .gz form, and the extract step reads models.cif.gz.
     """
     source = run_file(output_dir)
     if source is None:

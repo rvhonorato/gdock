@@ -5,7 +5,7 @@ gdock reads mmCIF only, and Benchmark 5.5 is PDB. The conversion keeps the
 chains, the residue numbers and the insertion codes of the entry: gdock names a
 residue by chain and number, so a rewrite here would break the restraints.
 
-Usage: 00_download_bm5.py
+Usage: benchmark.py prepare
 
 Writes data/<PDB_ID>/ with receptor.cif, ligand.cif, reference.cif (the two
 partners in one file) and chains.txt (the receptor chains on line 1, the ligand

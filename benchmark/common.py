@@ -1,8 +1,11 @@
-"""Parts that the benchmark steps share.
+"""Parts that the benchmark and the calibration steps share.
 
-The benchmark runs gdock 3 only: mmCIF input, the chains of each partner in the
-argument (receptor.cif:A,B), and restraints that name a residue by chain and
-number (A.39:B.47).
+Both run gdock 3 only: mmCIF input, the chains of each partner in the argument
+(receptor.cif:A,B), and restraints that name a residue by chain and number
+(A.39:B.47).
+
+A Case is one docking of the benchmark, in data/. A Complex is one decoy
+ensemble of the calibration, in decoys/.
 """
 
 import csv
@@ -17,6 +20,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 BINARY_DIR = SCRIPT_DIR / "binary"
 DATA_DIR = Path("data")
+DECOY_DIR = Path("decoys")
 RESULTS_DIR = Path("results")
 
 # The CAPRI classes, with the lowest DockQ of each one. Every step takes the
@@ -55,6 +59,14 @@ def find_binary(version: str) -> Path:
     return binary
 
 
+def nproc_of() -> int:
+    """Give the processors of one run: the Slurm share, or all but two."""
+    slurm = os.environ.get("SLURM_CPUS_PER_TASK", "").strip()
+    if slurm:
+        return int(slurm)
+    return max(1, (os.cpu_count() or 3) - 2)
+
+
 def count_atoms(path: Path) -> int:
     """Count the atom rows of one mmCIF file."""
     if not path.is_file():
@@ -66,7 +78,7 @@ class Case:
     """One benchmark case: its input files, its chains and its restraints."""
 
     def __init__(self, directory: Path) -> None:
-        """Read the chains that step 00 wrote for the case."""
+        """Read the chains that the prepare step wrote for the case."""
         self.directory = directory
         self.name = directory.name
         self.receptor = directory / "receptor.cif"
@@ -143,8 +155,74 @@ class Case:
 def all_cases() -> list[Case]:
     """Give every case of the data directory, in the order of its name."""
     if not DATA_DIR.is_dir():
-        sys.exit(f"ERROR: no {DATA_DIR}/ directory. Run 00_download_bm5.py first.")
+        sys.exit(f"ERROR: no {DATA_DIR}/ directory. Run: benchmark.py prepare")
     return [Case(d) for d in sorted(DATA_DIR.iterdir()) if d.is_dir()]
+
+
+class Complex:
+    """One calibration complex: the receptor and its decoy ensemble."""
+
+    def __init__(self, directory: Path) -> None:
+        """Read the chains that the prepare step wrote for the complex."""
+        self.directory = directory
+        self.name = directory.name
+        self.receptor = directory / "receptor.cif"
+        self.decoy_dir = directory / "decoys"
+        self.chains_file = directory / "chains.txt"
+        lines = (
+            self.chains_file.read_text().splitlines()
+            if self.chains_file.is_file()
+            else []
+        )
+        self.receptor_chains = lines[0] if lines else ""
+        self.ligand_chains = lines[1] if len(lines) > 1 else ""
+
+    def write_chains(self, receptor_chains: str, ligand_chains: str) -> None:
+        """Write chains.txt: the receptor on line 1, the ligand on line 2."""
+        self.chains_file.write_text(f"{receptor_chains}\n{ligand_chains}\n")
+        self.receptor_chains = receptor_chains
+        self.ligand_chains = ligand_chains
+
+    def decoys(self) -> list[Path]:
+        """Give the decoy files, in the order of the ensemble.
+
+        The name of a file is its model number, so decoy 1 of the dockground
+        set, the near-native one, sorts first.
+        """
+        if not self.decoy_dir.is_dir():
+            return []
+        return sorted(self.decoy_dir.glob("*.cif"))
+
+    def partners(self, decoy: Path) -> tuple[str, str]:
+        """Give the receptor and ligand arguments of one decoy."""
+        return (
+            f"{self.receptor}:{self.receptor_chains}",
+            f"{decoy}:{self.ligand_chains}",
+        )
+
+    def is_ready(self) -> bool:
+        """Say if the input of the complex is complete: the files and the chains.
+
+        The prepare step writes all of it, and the score step reads all of it.
+        One answer here keeps the two steps of one mind about a bad complex.
+        """
+        return (
+            self.receptor.is_file()
+            and bool(self.receptor_chains)
+            and bool(self.ligand_chains)
+            and bool(self.decoys())
+        )
+
+
+def all_complexes() -> list[Complex]:
+    """Give every calibration complex, in the order of its name."""
+    if not DECOY_DIR.is_dir():
+        sys.exit(f"ERROR: no {DECOY_DIR}/ directory. Run: calibrate.py prepare")
+    return [
+        Complex(d)
+        for d in sorted(DECOY_DIR.iterdir())
+        if d.is_dir() and d.name != "raw"
+    ]
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:

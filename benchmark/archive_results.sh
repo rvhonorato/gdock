@@ -2,8 +2,10 @@
 # Compress or decompress results/<version>/ directories as individual .tar.xz archives.
 #
 # Usage:
-#   ./06_archive_results.sh compress [version]    # compress one or all versions
-#   ./06_archive_results.sh decompress <version>  # decompress a specific archive
+#   ./benchmark.py archive      # pack the results of every version
+#   ./benchmark.py restore      # unpack them again
+#
+# The script itself takes: archive_results.sh compress|decompress [version]
 
 set -euo pipefail
 

@@ -1,4 +1,6 @@
 #!/bin/bash
+# Calibrate the energy weights of one gdock 3 binary. For one step only, call
+# benchmark/calibrate.py <subcommand>.
 #SBATCH --job-name=gdock-cal
 #SBATCH --cpus-per-task=96
 #SBATCH --partition=long
@@ -6,38 +8,16 @@
 set -euo pipefail
 
 ROOT_DIR="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "$0")" && pwd)}"
-BINARY_DIR="${ROOT_DIR}/benchmark/binary"
-CALIBRATION_DIR="${ROOT_DIR}/calibration"
+BENCHMARK_DIR="${ROOT_DIR}/benchmark"
 
-# Calibration produces a single optimized weight set, so it runs against ONE
-# binary (unlike the benchmark, which loops over all versions).
-export GDOCK_VERSION="v2.3.0-rc.1"
+# The calibration writes one set of weights, so it runs on one binary. The
+# benchmark, which compares versions, loops over all of them.
+export GDOCK_VERSION="${GDOCK_VERSION:-v3.0.0-rc.2}"
 
-if [[ ! -x "${BINARY_DIR}/gdock-${GDOCK_VERSION}" ]]; then
-  echo "ERROR: binary not found or not executable: ${BINARY_DIR}/gdock-${GDOCK_VERSION}"
-  exit 1
-fi
+cd "$BENCHMARK_DIR"
 
-cd "$CALIBRATION_DIR"
+./benchmark.py build
 
 echo "===== Calibrating gdock ${GDOCK_VERSION} ====="
-echo
-
-echo "--- Step 0: Download dataset ---"
-./00_download_dataset.sh
-echo
-
-echo "--- Step 1: Prepare dataset ---"
-./01_prepare_dataset.sh
-echo
-
-echo "--- Step 2: Extract raw energies ---"
-./02_extract_raw_energies.sh
-echo
-
-echo "--- Step 3: Grid search ---"
-/programs/x86_64-linux/system/sbgrid_bin/Rscript 03_grid_search.R
-echo
-
-echo
-echo "===== Done: optimized weights written to results/optimized_weights.json ====="
+./calibrate.py all
+echo "===== Done: weights written to results/${GDOCK_VERSION}/optimized_weights.json ====="

@@ -5,7 +5,7 @@ The JSON holds the numbers of the Benchmark section of the website. The plots
 are SVG files of the same numbers: open one in a viewer or a browser to look at
 the results, with no website and no server.
 
-Usage: 04_report_results.py
+Usage: benchmark.py report
   GDOCK_VERSION names the version directory under results/.
 
 Input:  results/<version>/summary.csv and results/<version>/timing.tsv
@@ -117,10 +117,10 @@ def timing_of(timing: list[dict[str, str]]) -> dict[str, object]:
 
 
 def report(version: str, directory: Path) -> dict[str, object]:
-    """Build the report of one version from the files of step 03 and step 02."""
+    """Build the report of one version from the files of the run and extract steps."""
     summary_file = directory / "summary.csv"
     if not summary_file.is_file():
-        sys.exit(f"ERROR: no {summary_file}. Run 03_extract_results.py first.")
+        sys.exit(f"ERROR: no {summary_file}. Run: benchmark.py extract")
     summary = read_csv(summary_file)
     if not summary:
         sys.exit(f"ERROR: {summary_file} has no case.")
