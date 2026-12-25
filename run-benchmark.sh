@@ -38,11 +38,9 @@ for binary in "${BINARY_DIR}"/gdock-*; do
   python3 03_extract_results.py
   echo
 
-  if command -v Rscript &>/dev/null; then
-    Rscript 04_plot_results.R
-  else
-    echo "WARNING: Rscript not found on PATH, skipping the plots"
-  fi
+  echo "--- Step 5: Write the report ---"
+  python3 04_report_results.py
+  echo
 
   echo "===== Done: results written to results/${GDOCK_VERSION}/ ====="
   echo
