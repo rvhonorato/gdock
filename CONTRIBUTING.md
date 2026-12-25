@@ -15,6 +15,10 @@ Read the [AI Policy](AI_POLICY.md) before you open an issue or a pull request,
 even if you do not use AI tools. It tells you what AI use is permitted and
 what you must disclose.
 
+You can use an AI coding agent. You must understand the change, test it,
+disclose the tools, and write the pull request text yourself. Text that reads
+as AI-written closes the issue or the pull request, whatever the code is worth.
+
 ## How to Contribute
 
 ### Reporting Bugs
