@@ -77,17 +77,7 @@ because it writes one set of weights.
 
 ## How to run
 
-On a Slurm cluster, with the two driver scripts of the repository root:
-
 ```bash
-sbatch run-benchmark.sh       # every gdock 3 binary, then the comparison
-sbatch run-calibration.sh     # one binary, the three calibration steps
-```
-
-Locally, one step at a time:
-
-```bash
-cd benchmark
 ./benchmark.py build
 export GDOCK_VERSION=v3.0.0-rc.2
 ./benchmark.py all
@@ -95,9 +85,8 @@ export GDOCK_VERSION=v3.0.0-rc.2
 ```
 
 Every step is safe to run again. Each one skips the cases or the complexes that
-are finished, so a run that stops can go on from where it was. `SLURM_CPUS_PER_TASK`
-gives the processors of one docking; without it, a step takes the CPUs of the
-machine less two.
+are finished, so a run that stops can go on from where it was. A step takes the
+CPUs of the machine less two, or the value of `SLURM_CPUS_PER_TASK` if it is set.
 
 ## What the grid search does
 
