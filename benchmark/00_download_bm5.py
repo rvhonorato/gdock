@@ -9,12 +9,14 @@ Usage: 00_download_bm5.py
 
 Writes data/<PDB_ID>/ with receptor.cif, ligand.cif, reference.cif (the two
 partners in one file) and chains.txt (the receptor chains on line 1, the ligand
-chains on line 2). The script is safe to run again: it skips a case that is
-converted, and it keeps the archive.
+chains on line 2). The raw PDB files are copied next to them, because gdock 2
+reads PDB only and the benchmark runs every version. The script is safe to run
+again: it skips a case that is converted, and it keeps the archive.
 """
 
 import logging
 import re
+import shutil
 import sys
 import tarfile
 import urllib.request
@@ -33,6 +35,15 @@ CASE_LIST = Path("complexes.txt")
 
 ELEMENT = re.compile(r"^ *[A-Za-z]{1,2}$")
 CHARGE = re.compile(r"^ *$|^[0-9][+-]$|^[+-][0-9]$")
+
+OUTPUT_FILES = (
+    "receptor.cif",
+    "ligand.cif",
+    "reference.cif",
+    "receptor.pdb",
+    "ligand.pdb",
+    "chains.txt",
+)
 
 log = logging.getLogger("bm5")
 
@@ -78,6 +89,11 @@ def clean(text: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def is_done(out_dir: Path) -> bool:
+    """Say if every file of one case is written already."""
+    return all((out_dir / name).is_file() for name in OUTPUT_FILES)
+
+
 def read(path: Path) -> gemmi.Structure:
     """Read one cleaned PDB file as a structure."""
     structure = gemmi.read_pdb_string(clean(path.read_text()))
@@ -114,6 +130,10 @@ def convert(receptor_pdb: Path, ligand_pdb: Path, out_dir: Path) -> tuple[str, s
     reference.setup_entities()
     reference.make_mmcif_document().write_file(str(out_dir / "reference.cif"))
 
+    # gdock 2 reads PDB only, so the raw files stay for the older binaries.
+    shutil.copyfile(receptor_pdb, out_dir / "receptor.pdb")
+    shutil.copyfile(ligand_pdb, out_dir / "ligand.pdb")
+
     chains = (",".join(receptor_chains), ",".join(ligand_chains))
     (out_dir / "chains.txt").write_text(f"{chains[0]}\n{chains[1]}\n")
     return chains
@@ -134,7 +154,7 @@ def convert_all() -> list[str]:
         if not ligand_pdb.is_file():
             log.warning("  %s: no ligand file", pdb_id)
             continue
-        if (out_dir / "chains.txt").is_file():
+        if is_done(out_dir):
             log.info("  %s: already converted, skipping", pdb_id)
             continue
 
@@ -150,7 +170,7 @@ def convert_all() -> list[str]:
 
 def write_case_list() -> list[str]:
     """Write the list of the converted cases, and give it back."""
-    cases = sorted(d.name for d in DATA_DIR.iterdir() if (d / "chains.txt").is_file())
+    cases = sorted(d.name for d in DATA_DIR.iterdir() if is_done(d))
     CASE_LIST.write_text("\n".join(cases) + "\n")
     return cases
 
