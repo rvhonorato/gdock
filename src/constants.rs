@@ -29,15 +29,15 @@ pub const AIR_UPPER_BOUND: f64 = 4.0;
 pub const AIR_RSWITCH: f64 = 1.0;
 pub const AIR_ASYMPTOTE: f64 = 2.0;
 
-// Default weights
-//  These defaults are based on a score calibration,
-//   check the `calibration/` directory of the base
-//   repository for more information
-pub const DEFAULT_W_VDW: f64 = 0.4;
-pub const DEFAULT_W_ELEC: f64 = 0.05;
-pub const DEFAULT_W_DESOLV: f64 = 3.4;
+// Default weights. Run `benchmark/calibrate.py` to fit them again.
+// Electrostatics gets zero on purpose: on hydrogen-free input every residue
+// reads net negative, so the term is a blanket repulsion. Give it a weight
+// again after the charges are fixed.
+pub const DEFAULT_W_VDW: f64 = 1.0;
+pub const DEFAULT_W_ELEC: f64 = 0.0;
+pub const DEFAULT_W_DESOLV: f64 = 0.025;
 pub const DEFAULT_W_AIR: f64 = 1.0;
-pub const DEFAULT_W_CLASH: f64 = 1.0;
+pub const DEFAULT_W_CLASH: f64 = 0.107;
 
 /// Energy function weights for scoring
 #[derive(Debug, Clone, Copy)]
@@ -75,7 +75,11 @@ impl EnergyWeights {
 
 // Energy function cutoffs and parameters
 pub const VDW_CUTOFF: f64 = 12.0; // Angstroms
-pub const SOFTCORE_ALPHA: f64 = 0.5; // Softness parameter for soft-core LJ
+
+// Softness of the soft-core LJ. Keep it between 0.2 and 0.5: the barrier at
+// r = 0 is eps * (1/alpha^2 - 2/alpha), which is positive only below 0.5, and
+// below 0.2 it swamps every other term.
+pub const SOFTCORE_ALPHA: f64 = 0.25;
 pub const DESOLV_CUTOFF: f64 = 8.0; // Angstroms
 pub const ELEC_CUTOFF: f64 = 15.0; // Angstroms
 pub const ELEC_MIN_DISTANCE: f64 = 1.0; // Angstroms - avoid singularities
