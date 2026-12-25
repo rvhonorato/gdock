@@ -9,18 +9,17 @@ Usage: 00_download_bm5.py
 
 Writes data/<PDB_ID>/ with receptor.cif, ligand.cif, reference.cif (the two
 partners in one file) and chains.txt (the receptor chains on line 1, the ligand
-chains on line 2). The raw PDB files are copied next to them, because gdock 2
-reads PDB only and the benchmark runs every version. The script is safe to run
-again: it skips a case that is converted, and it keeps the archive.
+chains on line 2). The script is safe to run again: it skips a case that is
+converted, and it keeps the archive.
 """
 
-import logging
 import re
-import shutil
 import sys
 import tarfile
 import urllib.request
 from pathlib import Path
+
+from common import DATA_DIR, Case, log, start_logging
 
 try:
     import gemmi
@@ -30,23 +29,9 @@ except ImportError:
 URL = "https://zlab.wenglab.org/benchmark/benchmark5.5.tgz"
 ARCHIVE = Path("benchmark5.5.tgz")
 SOURCE_DIR = Path("benchmark5.5")
-DATA_DIR = Path("data")
-CASE_LIST = Path("complexes.txt")
 
 ELEMENT = re.compile(r"^ *[A-Za-z]{1,2}$")
 CHARGE = re.compile(r"^ *$|^[0-9][+-]$|^[+-][0-9]$")
-
-OUTPUT_FILES = (
-    "receptor.cif",
-    "ligand.cif",
-    "reference.cif",
-    "receptor.pdb",
-    "ligand.pdb",
-    "chains.txt",
-)
-
-log = logging.getLogger("bm5")
-
 
 def download() -> None:
     """Get the archive, unless it is here already."""
@@ -65,7 +50,10 @@ def extract() -> None:
         return
     log.info("Extracting ...")
     with tarfile.open(ARCHIVE) as tar:
-        tar.extractall(".", filter="data")
+        # The bound files only: the unbound ones are half the archive, and the
+        # benchmark does not use them.
+        members = [m for m in tar if "_b.pdb" in m.name or not m.name.endswith(".pdb")]
+        tar.extractall(".", members=members, filter="data")
 
 
 def clean(text: str) -> str:
@@ -87,11 +75,6 @@ def clean(text: str) -> str:
             line = line[:72]
         lines.append(line)
     return "\n".join(lines) + "\n"
-
-
-def is_done(out_dir: Path) -> bool:
-    """Say if every file of one case is written already."""
-    return all((out_dir / name).is_file() for name in OUTPUT_FILES)
 
 
 def read(path: Path) -> gemmi.Structure:
@@ -124,25 +107,22 @@ def convert(receptor_pdb: Path, ligand_pdb: Path, out_dir: Path) -> tuple[str, s
     # The reference must hold the receptor atoms first and the ligand atoms
     # next, in input order: gdock pairs the atoms of a decoy and the reference
     # by their place in the list.
-    reference = read(receptor_pdb)
+    reference = receptor.clone()
     for chain in ligand[0]:
         reference[0].add_chain(chain)
     reference.setup_entities()
     reference.make_mmcif_document().write_file(str(out_dir / "reference.cif"))
 
-    # gdock 2 reads PDB only, so the raw files stay for the older binaries.
-    shutil.copyfile(receptor_pdb, out_dir / "receptor.pdb")
-    shutil.copyfile(ligand_pdb, out_dir / "ligand.pdb")
-
     chains = (",".join(receptor_chains), ",".join(ligand_chains))
-    (out_dir / "chains.txt").write_text(f"{chains[0]}\n{chains[1]}\n")
+    Case(out_dir).write_chains(*chains)
     return chains
 
 
-def convert_all() -> list[str]:
-    """Convert every case of the archive, and give back the failed ones."""
+def convert_all() -> tuple[int, list[str]]:
+    """Convert every case of the archive. Give the count and the failed ones."""
     log.info("Converting the bound structures to mmCIF ...")
     failed = []
+    converted = 0
     for receptor_pdb in sorted(SOURCE_DIR.glob("structures/*_r_b.pdb")):
         # The archive also holds the macOS resource files "._<name>.pdb".
         if receptor_pdb.name.startswith("._"):
@@ -154,8 +134,9 @@ def convert_all() -> list[str]:
         if not ligand_pdb.is_file():
             log.warning("  %s: no ligand file", pdb_id)
             continue
-        if is_done(out_dir):
+        if Case(out_dir).is_ready():
             log.info("  %s: already converted, skipping", pdb_id)
+            converted += 1
             continue
 
         try:
@@ -165,27 +146,18 @@ def convert_all() -> list[str]:
             failed.append(pdb_id)
             continue
         log.info("  %s: receptor %s  ligand %s", pdb_id, receptor_chains, ligand_chains)
-    return failed
-
-
-def write_case_list() -> list[str]:
-    """Write the list of the converted cases, and give it back."""
-    cases = sorted(d.name for d in DATA_DIR.iterdir() if is_done(d))
-    CASE_LIST.write_text("\n".join(cases) + "\n")
-    return cases
+        converted += 1
+    return converted, failed
 
 
 def main() -> None:
-    """Download, unpack and convert, then write the list of the cases."""
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    """Download the benchmark, unpack it, and convert every case to mmCIF."""
+    start_logging()
     download()
     extract()
-    DATA_DIR.mkdir(exist_ok=True)
-    failed = convert_all()
-    cases = write_case_list()
+    converted, failed = convert_all()
 
-    log.info("Done! %d complexes converted in %s/", len(cases), DATA_DIR)
-    log.info("Complex list saved to %s", CASE_LIST)
+    log.info("Done! %d complexes converted in %s/", converted, DATA_DIR)
     if failed:
         log.error("FAILED: %d cases: %s", len(failed), " ".join(failed))
         sys.exit(1)

@@ -65,7 +65,6 @@ for tag in "${tags[@]}"; do
 
   echo -n "  $tag: building ... "
   tree="$SRC_DIR/$tag"
-  rm -rf "$tree"
   mkdir -p "$tree"
   git -C "$ROOT" archive --format=tar "$tag" | tar -x -C "$tree"
 

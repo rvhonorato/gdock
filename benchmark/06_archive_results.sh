@@ -2,8 +2,8 @@
 # Compress or decompress results/<version>/ directories as individual .tar.xz archives.
 #
 # Usage:
-#   ./archive.sh compress [version]    # compress one or all versions
-#   ./archive.sh decompress <version>  # decompress a specific archive
+#   ./06_archive_results.sh compress [version]    # compress one or all versions
+#   ./06_archive_results.sh decompress <version>  # decompress a specific archive
 
 set -euo pipefail
 
@@ -31,9 +31,9 @@ compress)
     v="$(basename "$dir")"
     archive="$RESULTS_DIR/$v.tar.xz"
     echo -n "Compressing $v ... "
-    XZ_OPT="-9e" tar -cJf "$archive" -C "$RESULTS_DIR" "$v/"
+    XZ_OPT="-9e -T0" tar -cJf "$archive" -C "$RESULTS_DIR" "$v/"
     orig=$(du -sh "$dir" | cut -f1)
-    comp=$(du -sh "$archive" | cut -f1)
+    comp=$(du -h "$archive" | cut -f1)
     echo "$orig -> $comp"
   done
   ;;

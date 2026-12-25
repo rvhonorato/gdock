@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Write the report of one benchmark run: the numbers and the plots.
 
-The JSON holds the numbers that the website shows in its Benchmark section, so
-the same file feeds the terminal report and the page. The plots are SVG files
-of the same numbers: open one in a viewer or a browser to look at the results,
-with no website and no server.
+The JSON holds the numbers of the Benchmark section of the website. The plots
+are SVG files of the same numbers: open one in a viewer or a browser to look at
+the results, with no website and no server.
 
 Usage: 04_report_results.py
   GDOCK_VERSION names the version directory under results/.
@@ -13,39 +12,35 @@ Input:  results/<version>/summary.csv and results/<version>/timing.tsv
 Output: results/<version>/benchmark.json and results/<version>/plot_*.svg
 """
 
-import csv
 import json
 import statistics
 import sys
+from collections import Counter
 from pathlib import Path
 
-from common import gdock_version, log, start_logging
+from common import (
+    CLASSES,
+    LOWEST_CLASS,
+    gdock_version,
+    log,
+    read_csv,
+    results_dir,
+    start_logging,
+)
 from plots import plots_of
 
 DATASET = "Protein-Protein Docking Benchmark 5.5"
 
-# The DockQ classes of CAPRI. Each one holds the cases above its limit.
-CLASSES = (("acceptable", 0.23), ("medium", 0.49), ("high", 0.80))
+# The DockQ bands of the plots, from the class limits. Each case falls in one
+# band only, and the last band takes everything up to a perfect DockQ.
+BAND_NAMES = (LOWEST_CLASS, *(name for name, _ in CLASSES))
+BAND_EDGES = (0.0, *(limit for _, limit in CLASSES), 1.01)
 
-# The DockQ bands of the plots. Each case falls in one band only.
-BANDS = (
-    ("incorrect", 0.0, 0.23),
-    ("acceptable", 0.23, 0.49),
-    ("medium", 0.49, 0.80),
-    ("high", 0.80, 1.01),
-)
-
-# The run time bands of the plots, in seconds. The last one has no upper end.
-TIME_BANDS = (10, 20, 30, 60, 120, 300)
+# The edges of the run time bands of the plots, in seconds. The last band has
+# no upper end.
+TIME_EDGES = (0, 10, 20, 30, 60, 120, 300)
 
 FAST_LIMIT = 20
-
-
-def read_csv(path: Path) -> list[dict[str, str]]:
-    """Read one CSV or TSV file into a list of rows."""
-    delimiter = "\t" if path.suffix == ".tsv" else ","
-    with path.open() as rows:
-        return list(csv.DictReader(rows, delimiter=delimiter))
 
 
 def percent(part: int, whole: int) -> float:
@@ -53,49 +48,49 @@ def percent(part: int, whole: int) -> float:
     return round(100 * part / whole, 1) if whole else 0.0
 
 
-def quality_of(dockq: list[float]) -> dict[str, dict[str, float]]:
-    """Count the cases of each DockQ class."""
-    return {
-        name: {
-            "cases": sum(1 for value in dockq if value >= limit),
-            "percent": percent(sum(1 for value in dockq if value >= limit), len(dockq)),
+def quality_of(bands: list[dict], cases: int) -> dict[str, dict[str, float]]:
+    """Count the cases of each DockQ class, from the band counts.
+
+    The classes build on each other: a medium case is also acceptable. So each
+    class takes the cases of its own band and of every class above it.
+    """
+    counts = {str(band["label"]): int(band["cases"]) for band in bands}
+    names = [name for name, _ in CLASSES]
+    quality = {}
+    for position, (name, limit) in enumerate(CLASSES):
+        counted = sum(counts[above] for above in names[position:])
+        quality[name] = {
+            "cases": counted,
+            "percent": percent(counted, cases),
             "limit": limit,
         }
-        for name, limit in CLASSES
-    }
+    return quality
 
 
-def bands_of(dockq: list[float]) -> list[dict[str, float | str | int]]:
-    """Put each case in one DockQ band, for the plot of the classes."""
+def bands_of(categories: list[str]) -> list[dict[str, float | str | int]]:
+    """Count the cases of each DockQ band, for the plot of the classes.
+
+    Step 03 named the class of each case, so the limits are read here only to
+    label the bands.
+    """
+    counts = Counter(categories)
     return [
-        {
-            "label": name,
-            "from": low,
-            "to": high,
-            "cases": sum(1 for value in dockq if low <= value < high),
-        }
-        for name, low, high in BANDS
+        {"label": name, "from": low, "to": high, "cases": counts[name]}
+        for name, low, high in zip(BAND_NAMES, BAND_EDGES, BAND_EDGES[1:])
     ]
 
 
 def histogram_of(times: list[int]) -> list[dict[str, str | int]]:
     """Count the cases of each run time band, for the plot of the times."""
-    bars: list[dict[str, str | int]] = []
-    low = 0
-    for high in TIME_BANDS:
-        bars.append(
-            {
-                "label": f"{low}-{high}s",
-                "cases": sum(1 for value in times if low <= value < high),
-            }
-        )
-        low = high
-    bars.append(
+    bars = [
         {
-            "label": f">{low}s",
-            "cases": sum(1 for value in times if value >= low),
+            "label": f"{low}-{high}s",
+            "cases": sum(1 for value in times if low <= value < high),
         }
-    )
+        for low, high in zip(TIME_EDGES, TIME_EDGES[1:])
+    ]
+    last = TIME_EDGES[-1]
+    bars.append({"label": f">{last}s", "cases": sum(1 for v in times if v >= last)})
     return bars
 
 
@@ -108,7 +103,7 @@ def timing_of(timing: list[dict[str, str]]) -> dict[str, object]:
     ordered = sorted(times)
     return {
         "cases": len(times),
-        "median_s": round(statistics.median(times)),
+        "median_s": round(statistics.median(ordered)),
         "p95_s": ordered[min(len(ordered) - 1, int(0.95 * len(ordered)))],
         "max_s": ordered[-1],
         "median_cpu_s": round(statistics.median(cpu_times)),
@@ -121,30 +116,30 @@ def timing_of(timing: list[dict[str, str]]) -> dict[str, object]:
     }
 
 
-def report(version: str, results_dir: Path) -> dict[str, object]:
+def report(version: str, directory: Path) -> dict[str, object]:
     """Build the report of one version from the files of step 03 and step 02."""
-    summary_file = results_dir / "summary.csv"
+    summary_file = directory / "summary.csv"
     if not summary_file.is_file():
         sys.exit(f"ERROR: no {summary_file}. Run 03_extract_results.py first.")
     summary = read_csv(summary_file)
     if not summary:
         sys.exit(f"ERROR: {summary_file} has no case.")
 
-    timing_file = results_dir / "timing.tsv"
+    timing_file = directory / "timing.tsv"
     timing = read_csv(timing_file) if timing_file.is_file() else []
     seconds = {row["complex"]: int(row["time_s"]) for row in timing}
-    dockq = [float(case["best_dockq"]) for case in summary]
+    bands = bands_of([case["category"] for case in summary])
 
     return {
         "version": version,
         "dataset": DATASET,
         "cases": len(summary),
         "models_per_case": max(int(case["models"]) for case in summary),
-        "quality": quality_of(dockq),
-        "dockq_bands": bands_of(dockq),
+        "quality": quality_of(bands, len(summary)),
+        "dockq_bands": bands,
         "timing": timing_of(timing),
         "converged_early": sum(
-            1 for case in summary if case["converged_early"] == "yes"
+            1 for case in summary if case["converged_early"].lower() == "true"
         ),
         "complexes": [
             {
@@ -192,13 +187,13 @@ def main() -> None:
     start_logging()
 
     version = gdock_version()
-    results_dir = Path("results") / version
-    data = report(version, results_dir)
+    directory = results_dir(version)
+    data = report(version, directory)
 
-    report_json = results_dir / "benchmark.json"
+    report_json = directory / "benchmark.json"
     report_json.write_text(json.dumps(data, indent=2) + "\n")
     for name, drawing in plots_of(data).items():
-        (results_dir / name).write_text(drawing)
+        (directory / name).write_text(drawing)
 
     print_report(data)
     log.info("Wrote %s and the plot_*.svg files", report_json)

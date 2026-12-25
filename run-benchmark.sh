@@ -15,33 +15,38 @@ echo
 
 cd "$BENCHMARK_DIR"
 
-echo "===== Step 1: Download and prepare BM5.5 ====="
+echo "===== Step 00: Download and prepare BM5.5 ====="
 python3 00_download_bm5.py
 echo
 
-for binary in "${BINARY_DIR}"/gdock-*; do
+# gdock 3 only: the input is mmCIF, which gdock 2 cannot read.
+for binary in "${BINARY_DIR}"/gdock-v3*; do
   [[ -x "$binary" ]] || continue
-  export GDOCK_VERSION
-  GDOCK_VERSION="$(basename "$binary" | sed 's/^gdock-//')"
+  export GDOCK_VERSION="${binary##*/gdock-}"
 
   echo "===== Running benchmark for gdock ${GDOCK_VERSION} ====="
 
-  echo "--- Step 2: Generate restraints ---"
+  # Every gdock 3 binary writes the same restraints, so this step does work
+  # for the first binary only.
+  echo "--- Step 01: Generate the restraints ---"
   python3 01_generate_restraints.py
   echo
 
-  echo "--- Step 3: Run the docking ---"
-  python3 02_run_benchmark.py "${SLURM_CPUS_PER_TASK:-}"
+  echo "--- Step 02: Run the docking ---"
+  python3 02_run_benchmark.py
   echo
 
-  echo "--- Step 4: Collect the metrics ---"
+  echo "--- Step 03: Collect the metrics ---"
   python3 03_extract_results.py
   echo
 
-  echo "--- Step 5: Write the report ---"
+  echo "--- Step 04: Write the report ---"
   python3 04_report_results.py
   echo
 
   echo "===== Done: results written to results/${GDOCK_VERSION}/ ====="
   echo
 done
+
+echo "===== Step 05: Compare the versions ====="
+python3 05_compare_versions.py

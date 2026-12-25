@@ -13,18 +13,15 @@ Output: results/comparison.csv
 
 import csv
 import json
-from pathlib import Path
 
-from common import log, start_logging
+from common import CLASSES, RESULTS_DIR, log, start_logging
 
-RESULTS_DIR = Path("results")
-
+# One percent column for each CAPRI class, in the order of the classes
+QUALITY_COLUMNS = tuple(f"{name}_pct" for name, _ in CLASSES)
 COLUMNS: tuple[str, ...] = (
     "version",
     "cases",
-    "acceptable_pct",
-    "medium_pct",
-    "high_pct",
+    *QUALITY_COLUMNS,
     "median_time_s",
     "median_cpu_s",
 )
@@ -40,9 +37,12 @@ def read_reports() -> list[dict[str, object]]:
             {
                 "version": data["version"],
                 "cases": data["cases"],
-                "acceptable_pct": data["quality"]["acceptable"]["percent"],
-                "medium_pct": data["quality"]["medium"]["percent"],
-                "high_pct": data["quality"]["high"]["percent"],
+                **dict(
+                    zip(
+                        QUALITY_COLUMNS,
+                        (data["quality"][name]["percent"] for name, _ in CLASSES),
+                    )
+                ),
                 "median_time_s": timing.get("median_s"),
                 "median_cpu_s": timing.get("median_cpu_s"),
             }
@@ -52,12 +52,14 @@ def read_reports() -> list[dict[str, object]]:
 
 def print_table(rows: list[dict[str, object]]) -> None:
     """Print the rows as a table, with one column for each figure."""
-    widths = {
-        name: max(len(name), *(len(str(row[name])) for row in rows)) for name in COLUMNS
-    }
-    log.info("  ".join(name.rjust(widths[name]) for name in COLUMNS))
-    for row in rows:
-        log.info("  ".join(str(row[name]).rjust(widths[name]) for name in COLUMNS))
+    text = [[str(row[name]) for name in COLUMNS] for row in rows]
+    widths = [
+        max(len(name), *(len(line[index]) for line in text))
+        for index, name in enumerate(COLUMNS)
+    ]
+    log.info("  ".join(name.rjust(width) for name, width in zip(COLUMNS, widths)))
+    for line in text:
+        log.info("  ".join(value.rjust(width) for value, width in zip(line, widths)))
 
 
 def main() -> None:
@@ -66,7 +68,10 @@ def main() -> None:
 
     rows = read_reports()
     if not rows:
-        log.error("No benchmark.json found under %s/. Run 04_report_results.py.", RESULTS_DIR)
+        log.error(
+            "No benchmark.json found under %s/. Run 04_report_results.py.",
+            RESULTS_DIR,
+        )
         return
 
     print_table(rows)
