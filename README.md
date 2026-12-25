@@ -39,6 +39,7 @@ docking jobs without installing anything locally.
 - [WebAssembly](#webassembly)
 - [Website](#website)
 - [Repository layout](#repository-layout)
+- [Benchmark](#benchmark)
 - [Contributing](#contributing)
 - [Citation](#citation)
 - [License](#license)
@@ -899,9 +900,28 @@ share one version number.
 | `py/` | Python bindings ([PyPI](https://pypi.org/project/gdock/)), see [Python](#python) |
 | `wasm/` | WebAssembly bindings, see [WebAssembly](#webassembly) |
 | `website/` | Source of [gdock.org](https://gdock.org), see [Website](#website) |
+| `benchmark/` | Benchmark and calibration pipelines, see [Benchmark](#benchmark) |
 
-The scripts and the raw data of the benchmark are in a different repository,
-[`gdock-benchmark`](https://codeberg.org/rvhonorato/gdock-benchmark).
+## Benchmark
+
+`benchmark/` holds the two pipelines that measure gdock and tune its scoring
+function. Both build one binary for each version tag, prepare mmCIF input, call
+gdock many times, and collect the numbers.
+
+```bash
+cd benchmark
+./benchmark.py all      # dock Benchmark 5.5, then write the report
+./calibrate.py all      # score the dockground decoys, then search the weights
+```
+
+The benchmark gives the success rates of the
+[Performance section](https://gdock.org/#performance) of the website. The
+calibration gives the energy weights of `src/constants.rs`. See
+[`benchmark/README.md`](benchmark/README.md) for the subcommands, the
+requirements and the output files.
+
+The results of gdock 2 stay in the older
+[`gdock-benchmark`](https://codeberg.org/rvhonorato/gdock-benchmark) repository.
 
 ## Contributing
 

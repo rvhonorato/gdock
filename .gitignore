@@ -142,7 +142,6 @@ best_by_score.pdb
 native_reference.pdb
 top_opls_aam.inp
 SUMMARY.md
-calibration/.Rhistory
 
 # Downloaded data
 benchmark5.5.tgz
@@ -152,7 +151,6 @@ data/*
 
 # Results
 results/
-benchmark/complexes.txt
 paper/jats
 
 # Debug stuff
@@ -178,3 +176,4 @@ test-results/
 
 # Build output (py/dist, website/dist)
 dist/
+

@@ -344,6 +344,25 @@ mod tests {
     }
 
     #[test]
+    fn test_vdw_energy_has_a_repulsive_wall() {
+        // SOFTCORE_ALPHA must stay below 0.5. At 0.5 and above the soft-core
+        // potential is attractive at every distance, so two atoms on top of
+        // each other score as well as two atoms far apart.
+        let atom1 = create_test_atom(0.0, 0.0, 0.0, "C", 0.0);
+        let atom2 = create_test_atom(0.0, 0.0, 0.0, "C", 0.0);
+        let rmin = atom1.rmin2 + atom2.rmin2;
+
+        let overlap = softcore_lj_potential(&atom1, &atom2, 0.0, SOFTCORE_ALPHA);
+        let well = softcore_lj_potential(&atom1, &atom2, rmin, SOFTCORE_ALPHA);
+
+        assert!(
+            overlap > 0.0,
+            "full overlap must cost energy, got {overlap}"
+        );
+        assert!(well < 0.0, "the well must stay favorable, got {well}");
+    }
+
+    #[test]
     fn test_elec_energy_neutral_atoms() {
         let mut receptor = structure::Molecule::new();
         receptor.0.push(create_test_atom(0.0, 0.0, 0.0, "C", 0.0)); // No charge
