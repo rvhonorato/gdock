@@ -27,15 +27,17 @@ for binary in "${BINARY_DIR}"/gdock-*; do
   echo "===== Running benchmark for gdock ${GDOCK_VERSION} ====="
 
   echo "--- Step 2: Generate restraints ---"
-  ./01_generate_restraints.sh
+  python3 01_generate_restraints.py
   echo
 
-  ./02_run_benchmark.sh "${SLURM_CPUS_PER_TASK:-}"
+  echo "--- Step 3: Run the docking ---"
+  python3 02_run_benchmark.py "${SLURM_CPUS_PER_TASK:-}"
+  echo
   if command -v Rscript &>/dev/null; then
     Rscript 03_extract_results.R
     Rscript 04_plot_results.R
   else
-    echo "WARNING: Rscript not found on PATH — skipping result extraction and plotting"
+    echo "WARNING: Rscript not found on PATH, skipping result extraction and plotting"
   fi
 
   echo "===== Done: results written to results/${GDOCK_VERSION}/ ====="
