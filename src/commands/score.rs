@@ -1,4 +1,4 @@
-use super::{read_evaluator, read_or_exit};
+use super::{inputs_of, read_evaluator, read_or_exit, warn_about_unused_chains};
 use crate::api;
 use crate::constants::EnergyWeights;
 use crate::fitness;
@@ -9,12 +9,17 @@ use crate::restraints;
 pub fn score(
     receptor_input: Input,
     ligand_input: Input,
-    restraint_pairs: Option<Vec<(i32, i32)>>,
+    restraint_pairs: Option<Vec<restraints::Pair>>,
     reference: Option<Reference>,
     weights: EnergyWeights,
 ) {
     let receptor = read_or_exit(&receptor_input);
     let ligand = read_or_exit(&ligand_input);
+    warn_about_unused_chains(&inputs_of(
+        &receptor_input,
+        &ligand_input,
+        reference.as_ref(),
+    ));
 
     let mut columns = vec!["score", "vdw", "elec", "desolv", "clash"];
     if restraint_pairs.is_some() {
@@ -31,8 +36,9 @@ pub fn score(
     // The AIR energy needs restraints, so api::score leaves it out.
     let air = match &restraint_pairs {
         Some(pairs) => {
-            let restraints = restraints::create_restraints_from_pairs(&receptor, &ligand, pairs);
-            fitness::air_energy(&restraints, &receptor, &ligand)
+            // The same restraints and the same term as the GA, so a score agrees with a run.
+            let restraints = restraints::create_ambiguous_restraints_from_pairs(pairs);
+            fitness::air_energy_ambiguous(&restraints, &receptor, &ligand)
         }
         None => 0.0,
     };
@@ -79,7 +85,7 @@ mod tests {
     fn input(chain: &str) -> Input {
         Input {
             path: "data/2oob.cif.gz".to_string(),
-            chain: Some(chain.to_string()),
+            chains: vec![chain.to_string()],
         }
     }
 

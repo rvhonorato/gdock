@@ -1,31 +1,38 @@
 //! Parse the structure arguments of the command line.
 //!
-//! The receptor and the ligand use the form `FILE[:CHAIN]`. The two partners
-//! can come from one mmCIF entry or from two entries:
+//! The receptor and the ligand use the form `FILE[:CHAINS]`, where `CHAINS`
+//! is one chain or several separated by commas. A partner of several chains
+//! moves as one rigid body. The two partners can come from one mmCIF entry or
+//! from two entries:
 //!
 //! ```text
 //! --receptor 2oob.cif:A --ligand 2oob.cif:B
+//! --receptor 1a2k.cif:A,B --ligand 1a2k.cif:C
 //! --receptor 1abc.cif:A --ligand 2xyz.cif:H
 //! ```
 //!
-//! The reference uses the form `FILE:RECEPTOR_CHAIN:LIGAND_CHAIN`. The
+//! The two partners may use the same chain id when they come from two files.
+//! gdock keeps the ids of the input, so the decoy holds the chains that the
+//! two inputs name: give the ids that the result needs.
+//!
+//! The reference uses the form `FILE:RECEPTOR_CHAINS:LIGAND_CHAINS`. The
 //! metrics compare both partners of the reference against the decoy, so the
-//! reader needs both chains.
+//! reader needs the chains of both.
 
-/// One structure input: a file and the chain to read.
+/// One structure input: a file and the chains to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
     pub path: String,
-    /// The chain to read. `None` works when the file has one chain.
-    pub chain: Option<String>,
+    /// The chains to read. An empty list works when the file has one chain.
+    pub chains: Vec<String>,
 }
 
-/// A reference complex: a file and the chain of each partner.
+/// A reference complex: a file and the chains of each partner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
     pub path: String,
-    pub receptor_chain: String,
-    pub ligand_chain: String,
+    pub receptor_chains: Vec<String>,
+    pub ligand_chains: Vec<String>,
 }
 
 impl Reference {
@@ -33,7 +40,7 @@ impl Reference {
     pub fn receptor_input(&self) -> Input {
         Input {
             path: self.path.clone(),
-            chain: Some(self.receptor_chain.clone()),
+            chains: self.receptor_chains.clone(),
         }
     }
 
@@ -41,28 +48,30 @@ impl Reference {
     pub fn ligand_input(&self) -> Input {
         Input {
             path: self.path.clone(),
-            chain: Some(self.ligand_chain.clone()),
+            chains: self.ligand_chains.clone(),
         }
     }
 }
 
-/// The `FILE[:CHAIN]` form that [`parse_input`] reads.
+/// The `FILE[:CHAINS]` form that [`parse_input`] reads.
 impl std::fmt::Display for Input {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.chain {
-            Some(chain) => write!(f, "{}:{chain}", self.path),
-            None => f.write_str(&self.path),
+        match self.chains.is_empty() {
+            true => f.write_str(&self.path),
+            false => write!(f, "{}:{}", self.path, self.chains.join(",")),
         }
     }
 }
 
-/// The `FILE:RECEPTOR_CHAIN:LIGAND_CHAIN` form that [`parse_reference`] reads.
+/// The `FILE:RECEPTOR_CHAINS:LIGAND_CHAINS` form that [`parse_reference`] reads.
 impl std::fmt::Display for Reference {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
             "{}:{}:{}",
-            self.path, self.receptor_chain, self.ligand_chain
+            self.path,
+            self.receptor_chains.join(","),
+            self.ligand_chains.join(",")
         )
     }
 }
@@ -73,17 +82,37 @@ fn is_chain(text: &str) -> bool {
     !text.is_empty() && text.len() <= 4 && text.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-/// Cut one chain from the end of the value. Give `None` if the value has no
-/// chain.
-fn split_chain(value: &str) -> Option<(&str, &str)> {
-    let (path, chain) = value.rsplit_once(':')?;
-    if path.is_empty() || !is_chain(chain) {
+/// Read a comma-separated chain list. Give `None` if any piece is not a chain
+/// id, or if a chain occurs two times.
+fn chain_group(text: &str) -> Option<Vec<&str>> {
+    let chains: Vec<&str> = text.split(',').collect();
+    if !chains.iter().all(|c| is_chain(c)) {
         return None;
     }
-    Some((path, chain))
+    for (index, chain) in chains.iter().enumerate() {
+        if chains[index + 1..].contains(chain) {
+            return None;
+        }
+    }
+    Some(chains)
 }
 
-/// Parse `FILE[:CHAIN]`. Clap gives the argument and the value in the error.
+/// Cut the chain list from the end of the value. Give `None` if the value has
+/// no chains, which makes the whole value a path. A path that holds a colon,
+/// as in `/data/run:2026/2oob.cif`, reads that way.
+fn split_chains(value: &str) -> Option<(&str, Vec<&str>)> {
+    let (path, chains) = value.rsplit_once(':')?;
+    if path.is_empty() {
+        return None;
+    }
+    Some((path, chain_group(chains)?))
+}
+
+fn owned(chains: Vec<&str>) -> Vec<String> {
+    chains.into_iter().map(str::to_string).collect()
+}
+
+/// Parse `FILE[:CHAINS]`. Clap gives the argument and the value in the error.
 pub fn parse_input(value: &str) -> Result<Input, String> {
     if value.is_empty() {
         return Err("give a file".to_string());
@@ -91,45 +120,47 @@ pub fn parse_input(value: &str) -> Result<Input, String> {
 
     if value.ends_with(':') {
         return Err(format!(
-            "the value ends with a colon. Give the chain after the colon, for \
+            "the value ends with a colon. Give the chains after the colon, for \
              example {value}A"
         ));
     }
 
-    match split_chain(value) {
-        Some((path, chain)) => Ok(Input {
+    match split_chains(value) {
+        Some((path, chains)) => Ok(Input {
             path: path.to_string(),
-            chain: Some(chain.to_string()),
+            chains: owned(chains),
         }),
         None => Ok(Input {
             path: value.to_string(),
-            chain: None,
+            chains: Vec::new(),
         }),
     }
 }
 
-/// Parse `FILE:RECEPTOR_CHAIN:LIGAND_CHAIN`.
+/// Parse `FILE:RECEPTOR_CHAINS:LIGAND_CHAINS`.
 pub fn parse_reference(value: &str) -> Result<Reference, String> {
     let error = || {
-        "give the chain of each partner: the receptor chain and then the \
-         ligand chain, for example reference.cif:A:B"
+        "give the chains of each partner: the receptor chains and then the \
+         ligand chains, for example reference.cif:A:B or reference.cif:A,B:C"
             .to_string()
     };
 
-    let (rest, ligand_chain) = split_chain(value).ok_or_else(error)?;
-    let (path, receptor_chain) = split_chain(rest).ok_or_else(error)?;
+    let (rest, ligand_chains) = split_chains(value).ok_or_else(error)?;
+    let (path, receptor_chains) = split_chains(rest).ok_or_else(error)?;
 
-    if receptor_chain == ligand_chain {
+    // The reference holds both partners in one file, so one chain cannot be
+    // in both.
+    if let Some(chain) = receptor_chains.iter().find(|c| ligand_chains.contains(c)) {
         return Err(format!(
-            "the chain '{receptor_chain}' occurs two times. The two partners \
+            "the chain '{chain}' occurs two times. The two partners \
              need different chains"
         ));
     }
 
     Ok(Reference {
         path: path.to_string(),
-        receptor_chain: receptor_chain.to_string(),
-        ligand_chain: ligand_chain.to_string(),
+        receptor_chains: owned(receptor_chains),
+        ligand_chains: owned(ligand_chains),
     })
 }
 
@@ -137,13 +168,28 @@ pub fn parse_reference(value: &str) -> Result<Reference, String> {
 mod tests {
     use super::*;
 
+    fn chains(list: &[&str]) -> Vec<String> {
+        list.iter().map(|c| c.to_string()).collect()
+    }
+
     #[test]
     fn parse_input_reads_a_file_and_a_chain() {
         assert_eq!(
             parse_input("2oob.cif:A").unwrap(),
             Input {
                 path: "2oob.cif".to_string(),
-                chain: Some("A".to_string()),
+                chains: chains(&["A"]),
+            }
+        );
+    }
+
+    #[test]
+    fn parse_input_reads_several_chains() {
+        assert_eq!(
+            parse_input("1a2k.cif:A,B").unwrap(),
+            Input {
+                path: "1a2k.cif".to_string(),
+                chains: chains(&["A", "B"]),
             }
         );
     }
@@ -154,7 +200,7 @@ mod tests {
             parse_input("2oob.cif").unwrap(),
             Input {
                 path: "2oob.cif".to_string(),
-                chain: None,
+                chains: Vec::new(),
             }
         );
     }
@@ -165,7 +211,25 @@ mod tests {
         let input = parse_input("/data/run:2026/2oob.cif").unwrap();
 
         assert_eq!(input.path, "/data/run:2026/2oob.cif");
-        assert_eq!(input.chain, None);
+        assert!(input.chains.is_empty());
+    }
+
+    #[test]
+    fn parse_input_keeps_a_windows_path() {
+        // The drive letter is a chain id, but the rest is not a chain list.
+        let input = parse_input("C:\\data\\2oob.cif").unwrap();
+
+        assert_eq!(input.path, "C:\\data\\2oob.cif");
+        assert!(input.chains.is_empty());
+    }
+
+    #[test]
+    fn parse_input_takes_one_chain_two_times_as_a_path() {
+        // 'A,A' is not a chain list, so the whole value is a path.
+        let input = parse_input("2oob.cif:A,A").unwrap();
+
+        assert_eq!(input.path, "2oob.cif:A,A");
+        assert!(input.chains.is_empty());
     }
 
     #[test]
@@ -181,8 +245,20 @@ mod tests {
             parse_reference("2oob.cif:A:B").unwrap(),
             Reference {
                 path: "2oob.cif".to_string(),
-                receptor_chain: "A".to_string(),
-                ligand_chain: "B".to_string(),
+                receptor_chains: chains(&["A"]),
+                ligand_chains: chains(&["B"]),
+            }
+        );
+    }
+
+    #[test]
+    fn parse_reference_reads_a_partner_of_several_chains() {
+        assert_eq!(
+            parse_reference("9qfw.cif:H,L:A,B").unwrap(),
+            Reference {
+                path: "9qfw.cif".to_string(),
+                receptor_chains: chains(&["H", "L"]),
+                ligand_chains: chains(&["A", "B"]),
             }
         );
     }
@@ -191,7 +267,7 @@ mod tests {
     fn parse_reference_needs_two_chains() {
         let error = parse_reference("2oob.cif:A").unwrap_err();
 
-        assert!(error.contains("the chain of each partner"), "{error}");
+        assert!(error.contains("the chains of each partner"), "{error}");
     }
 
     #[test]
@@ -202,11 +278,24 @@ mod tests {
     }
 
     #[test]
+    fn parse_reference_rejects_a_chain_that_is_in_both_partners() {
+        let error = parse_reference("9qfw.cif:H,L:A,L").unwrap_err();
+
+        assert!(error.contains("'L' occurs two times"), "{error}");
+    }
+
+    #[test]
     fn display_gives_the_form_that_the_parsers_read() {
-        for value in ["2oob.cif:A", "2oob.cif", "/data/run:2026/2oob.cif:AA"] {
+        for value in [
+            "2oob.cif:A",
+            "2oob.cif",
+            "1a2k.cif:A,B",
+            "/data/run:2026/2oob.cif:AA",
+        ] {
             assert_eq!(parse_input(value).unwrap().to_string(), value);
         }
-        let value = "ref.cif:A:B";
-        assert_eq!(parse_reference(value).unwrap().to_string(), value);
+        for value in ["ref.cif:A:B", "ref.cif:A,B:C"] {
+            assert_eq!(parse_reference(value).unwrap().to_string(), value);
+        }
     }
 }

@@ -85,7 +85,7 @@ curl -sL https://files.rcsb.org/download/2OOB.cif -o 2oob.cif
 gdock run \
   --receptor 2oob.cif:A \
   --ligand 2oob.cif:B \
-  --restraints 933:6,936:8,940:42,941:44,946:45,950:46
+  --restraints A.933:B.6,A.936:B.8,A.940:B.42,A.941:B.44,A.946:B.45,A.950:B.46
 ```
 
 The run writes one file, `gdock_run_<timestamp>.cif.gz`. It holds the trace
@@ -111,17 +111,17 @@ Run the full genetic algorithm docking:
 gdock run \
   --receptor receptor.cif:A \
   --ligand ligand.cif:B \
-  --restraints 933:6,936:8,940:42
+  --restraints A.933:B.6,A.936:B.8,A.940:B.42
 ```
 
-With a reference complex for the DockQ metrics. The reference needs the chain
-of each partner, the receptor chain first:
+With a reference complex for the DockQ metrics. The reference needs the chains
+of each partner, the receptor chains first:
 
 ```bash
 gdock run \
   --receptor receptor.cif:A \
   --ligand ligand.cif:B \
-  --restraints 933:6,936:8,940:42 \
+  --restraints A.933:B.6,A.936:B.8,A.940:B.42 \
   --reference native.cif:A:B
 ```
 
@@ -180,7 +180,7 @@ Calculate energy components without running the GA:
 gdock score \
   --receptor receptor.cif:A \
   --ligand ligand.cif:B \
-  --restraints 933:6,936:8,940:42
+  --restraints A.933:B.6,A.936:B.8,A.940:B.42
 ```
 
 ### Generate restraints (`restraints`)
@@ -226,17 +226,17 @@ Options:
 $ gdock run -h
 Run the genetic algorithm docking
 
-Usage: gdock run [OPTIONS] --receptor <FILE[:CHAIN]> --ligand <FILE[:CHAIN]> --restraints <PAIRS>
+Usage: gdock run [OPTIONS] --receptor <FILE[:CHAINS]> --ligand <FILE[:CHAINS]> --restraints <PAIRS>
 
 Options:
-  -r, --receptor <FILE[:CHAIN]>
-          Receptor mmCIF file, and the chain to read (for example 2oob.cif:A)
-  -l, --ligand <FILE[:CHAIN]>
-          Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)
+  -r, --receptor <FILE[:CHAINS]>
+          Receptor mmCIF file, and the chains to read (for example 2oob.cif:A or 1a2k.cif:A,B)
+  -l, --ligand <FILE[:CHAINS]>
+          Ligand mmCIF file, and the chains to read (for example 2oob.cif:B or 1a2k.cif:C,D)
       --restraints <PAIRS>
-          Comma-separated restraint pairs receptor:ligand (e.g., 10:45,15:50)
-      --reference <FILE:REC_CHAIN:LIG_CHAIN>
-          Reference mmCIF complex for the DockQ metrics, with the chain of each partner (for example 2oob.cif:A:B)
+          Restraint pairs receptor:ligand, separated by commas, each residue as CHAIN.NUMBER (for example A.10:B.45,A.15:B.50). Also a file of such pairs, or a HADDOCK .tbl file
+      --reference <FILE:REC_CHAINS:LIG_CHAINS>
+          Reference mmCIF complex for the DockQ metrics, with the chains of each partner (for example 2oob.cif:A:B or 9qfw.cif:H,L:A,B)
       --debug
           Debug mode: use DockQ as fitness (requires --reference)
   -o, --output-dir <DIR>
@@ -284,17 +284,17 @@ Options:
 $ gdock score -h
 Score structures without running the GA
 
-Usage: gdock score [OPTIONS] --receptor <FILE[:CHAIN]> --ligand <FILE[:CHAIN]>
+Usage: gdock score [OPTIONS] --receptor <FILE[:CHAINS]> --ligand <FILE[:CHAINS]>
 
 Options:
-  -r, --receptor <FILE[:CHAIN]>
-          Receptor mmCIF file, and the chain to read (for example 2oob.cif:A)
-  -l, --ligand <FILE[:CHAIN]>
-          Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)
+  -r, --receptor <FILE[:CHAINS]>
+          Receptor mmCIF file, and the chains to read (for example 2oob.cif:A or 1a2k.cif:A,B)
+  -l, --ligand <FILE[:CHAINS]>
+          Ligand mmCIF file, and the chains to read (for example 2oob.cif:B or 1a2k.cif:C,D)
       --restraints <PAIRS>
-          Comma-separated restraint pairs receptor:ligand (optional)
-      --reference <FILE:REC_CHAIN:LIG_CHAIN>
-          Reference mmCIF complex for the DockQ metrics, with the chain of each partner (for example 2oob.cif:A:B)
+          Restraint pairs receptor:ligand, as in the run command (for example A.10:B.45). Also a file of such pairs, or a HADDOCK .tbl file. Optional
+      --reference <FILE:REC_CHAINS:LIG_CHAINS>
+          Reference mmCIF complex for the DockQ metrics, with the chains of each partner (for example 2oob.cif:A:B or 9qfw.cif:H,L:A,B)
       --w_vdw <WEIGHT>
           Weight for VDW energy term
       --w_elec <WEIGHT>
@@ -313,14 +313,14 @@ Options:
 $ gdock restraints -h
 Generate restraints from interface contacts in a reference complex
 
-Usage: gdock restraints [OPTIONS] --receptor <FILE[:CHAIN]> --ligand <FILE[:CHAIN]>
+Usage: gdock restraints [OPTIONS] --receptor <FILE[:CHAINS]> --ligand <FILE[:CHAINS]>
 
 Options:
-  -r, --receptor <FILE[:CHAIN]>  Receptor mmCIF file, and the chain to read (for example 2oob.cif:A)
-  -l, --ligand <FILE[:CHAIN]>    Ligand mmCIF file, and the chain to read (for example 2oob.cif:B)
-      --cutoff <ANGSTROMS>       Distance cutoff for interface detection (default: 5.0)
-      --mode <MODE>              'ambig': cross-product OR-group per anchor (default); 'unambig': single closest partner per anchor [default: ambig] [possible values: ambig, unambig]
-  -h, --help                     Print help
+  -r, --receptor <FILE[:CHAINS]>  Receptor mmCIF file, and the chains to read (for example 2oob.cif:A or 1a2k.cif:A,B)
+  -l, --ligand <FILE[:CHAINS]>    Ligand mmCIF file, and the chains to read (for example 2oob.cif:B or 1a2k.cif:C,D)
+      --cutoff <ANGSTROMS>        Distance cutoff for interface detection (default: 5.0)
+      --mode <MODE>               'ambig': cross-product OR-group per anchor (default); 'unambig': single closest partner per anchor [default: ambig] [possible values: ambig, unambig]
+  -h, --help                      Print help
 ```
 
 ## Input Format
@@ -332,31 +332,43 @@ gdock reads mmCIF files (`.cif`), and gzip-compressed mmCIF files
 and `auth_seq_id` values for the chain and the residue number. Only the first
 model of a file is read.
 
-Each structure argument has the form `FILE[:CHAIN]`:
+Each structure argument has the form `FILE[:CHAINS]`, where `CHAINS` is one
+chain or several separated by commas:
 
-- **Receptor**: `--receptor 2oob.cif:A`
+- **Receptor**: `--receptor 2oob.cif:A`, or `--receptor 1a2k.cif:A,B`
 - **Ligand**: `--ligand 2oob.cif:B`
-- **Reference** (optional): `--reference native.cif:A:B`. Give the chain of
-  each partner, the receptor chain first.
+- **Reference** (optional): `--reference native.cif:A:B`, or
+  `--reference 9qfw.cif:H,L:A,B`. Give the chains of each partner, the
+  receptor chains first.
 
-The chain is the `auth_asym_id` value. Leave it out if the file has one chain.
+A chain is an `auth_asym_id` value. Leave the chains out if the file has one
+chain. A partner of several chains moves as one rigid body. Its chains keep
+their arrangement.
+
+Two partners that come from two files may use the same chain id. The models
+then hold two chains with that id, because gdock keeps the ids of the input.
+
 The two partners can come from one entry or from two entries:
 
 ```bash
-gdock run --receptor 2oob.cif:A --ligand 2oob.cif:B --restraints 933:6
-gdock run --receptor 1abc.cif:A --ligand 2xyz.cif:H --restraints 933:6
+gdock run --receptor 2oob.cif:A --ligand 2oob.cif:B --restraints A.933:B.6
+gdock run --receptor 1abc.cif:A --ligand 2xyz.cif:H --restraints A.933:H.6
 ```
 
-gdock stops with an error, and prints the chains of the file, if the chain is
-not in it.
+gdock stops with an error, and prints the chains of the file, if a named chain
+is not in it. It also warns about each chain that no partner reads. That chain
+takes no part in the docking.
 
 ### Restraints
 
-Comma-separated list of residue pairs in `receptor:ligand` format:
+Comma-separated list of residue pairs in `receptor:ligand` format. Write each
+residue as `CHAIN.NUMBER`:
 
 ```text
-933:6,936:8,940:42
+A.933:B.6,A.936:B.8,A.940:B.42
 ```
+
+Write the insertion code after the residue number, as in `A.100A`.
 
 These indicate which residues should be in contact, based on experimental data
 or other information sources.
@@ -364,13 +376,16 @@ or other information sources.
 `--restraints` accepts one of these:
 
 - The list of pairs.
-- The path of a text file that contains the list of pairs.
-- The path of a HADDOCK AIR file. The file name must end in `.tbl`. Only the
-  `run` subcommand accepts this format.
+- The path of a text file that contains the pairs, one to a line or separated
+  by commas.
+- The path of a HADDOCK AIR file. The file name must end in `.tbl`.
 
-gdock reads the `.tbl` file as follows. The segid of the first `assign` statement is the
-receptor. A residue is active if it is the first selection of an `assign`
-statement. gdock keeps only the pairs in which the two residues are active.
+gdock reads the `.tbl` file as follows. The segid of a selection is the chain
+of its residue. gdock compares the segid and the chain id without case. A
+residue is active if it is the first selection of an `assign` statement. gdock
+keeps a pair if both of its residues are active. It also keeps a pair only if
+one residue is of the receptor and the other is of the ligand, as `--receptor`
+and `--ligand` name their chains. gdock reports how many pairs it dropped.
 
 ## Output
 
@@ -499,14 +514,15 @@ pip install gdock
 ```
 
 The functions take the contents of mmCIF files as strings, not file paths.
-If a text has more than one chain, give the chain with `receptor_chain` or
-`ligand_chain`.
+If a text has more than one chain, give the chains with `receptor_chains` or
+`ligand_chains`. Each takes a list, because a partner may hold several
+chains.
 
 ```python
 import gdock
 
 complex_cif = open("2oob.cif").read()
-chains = {"receptor_chain": "A", "ligand_chain": "B"}
+chains = {"receptor_chains": ["A"], "ligand_chains": ["B"]}
 
 # Score a receptor-ligand complex
 scores = gdock.score(complex_cif, complex_cif, **chains)
@@ -517,7 +533,7 @@ result = gdock.run(
     complex_cif,
     complex_cif,
     **chains,
-    restraints=[(933, 6), (936, 8)],  # (receptor_resseq, ligand_resseq) pairs
+    restraints=[("A.933", "B.6"), ("A.936", "B.8")],  # (receptor, ligand) residues
 )
 print(f"Generations run: {result['generationsRun']}")
 print(f"Converged early: {result['convergedEarly']}")
@@ -539,7 +555,7 @@ result = gdock.run(complex_cif, complex_cif, **chains, restraints="ambig.tbl")
 ### `score`
 
 ```python
-score(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None,
+score(receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None,
       w_vdw=0.4, w_elec=0.05, w_desolv=3.4, w_clash=1.0) -> dict
 ```
 
@@ -552,8 +568,8 @@ the keys `vdw`, `elec`, `desolv`, `clash` and `total`.
 run(
     receptor_cif,
     ligand_cif,
-    receptor_chain=None,
-    ligand_chain=None,
+    receptor_chains=None,
+    ligand_chains=None,
     restraints=None,
     max_generations=None,  # default: 250
     population_size=None,  # default: 150
@@ -568,8 +584,9 @@ run(
 ```
 
 Runs the genetic algorithm. This is the [`run`](#docking-run) subcommand.
-`restraints` is a list of `(receptor_resseq, ligand_resseq)` pairs, or the
-path of a HADDOCK AIR `.tbl` file. The result is:
+`restraints` is a list of `(receptor_residue, ligand_residue)` pairs, each
+residue as `CHAIN.NUMBER`, or the path of a HADDOCK AIR `.tbl` file. The
+result is:
 
 ```text
 {
@@ -629,7 +646,7 @@ A run holds every individual of every generation, so a second selection needs
 no new run:
 
 ```python
-result = gdock.run(complex_cif, complex_cif, **chains, restraints=[(933, 6)])
+result = gdock.run(complex_cif, complex_cif, **chains, restraints=[("A.933", "B.6")])
 best = gdock.select(result["output"], top=20)
 centres = gdock.select(result["output"], criterion="cluster", fcc_cutoff=0.4)
 ```
@@ -644,13 +661,14 @@ of the energy terms of a model is only that close to its `score`.
 
 ### Other functions
 
-- `generate_restraints(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0, mode="ambig")`:
+- `generate_restraints(receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, cutoff=5.0, mode="ambig")`:
   Finds restraint pairs from the interface of a complex in the bound position.
   `mode` is `"ambig"` or `"unambig"`, as in the `restraints` subcommand. The
   result is valid input for `run`.
-- `tbl_to_pairs(tbl)`: Converts the text of a HADDOCK AIR `.tbl` file into
-  restraint pairs.
-- `contacts(receptor_cif, ligand_cif, receptor_chain=None, ligand_chain=None, cutoff=5.0)`: Returns the sorted list of
+- `tbl_to_pairs(tbl, receptor_chains, ligand_chains)`: Converts the text of a
+  HADDOCK AIR `.tbl` file into restraint pairs. The segid of a residue is its
+  chain, so the two chain lists say which residue belongs to which partner.
+- `contacts(receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, cutoff=5.0)`: Returns the sorted list of
   the inter-chain contacts of a complex.
 - `cluster_contacts(contact_sets, fcc_cutoff=0.6, min_cluster_size=4)`:
   Clusters models by their fraction of common contacts (FCC). `contact_sets`
@@ -660,8 +678,12 @@ of the energy terms of a model is only that close to its `score`.
 ### Changes in version 3.0.0
 
 - All functions take mmCIF text, not PDB text. The arguments are now
-  `receptor_cif` and `ligand_cif`, with the new `receptor_chain` and
-  `ligand_chain`.
+  `receptor_cif` and `ligand_cif`, with the new `receptor_chains` and
+  `ligand_chains`. Each takes a list of chains.
+- A restraint pair is two residue names, each as `CHAIN.NUMBER`. Replace
+  `[(933, 6)]` with `[("A.933", "B.6")]`.
+- `tbl_to_pairs` takes the chains of each partner, because the segid of a
+  residue says which partner it belongs to.
 - `dock` is removed. The docking is now two steps, as it is on the command
   line: `run` does the genetic algorithm, and `select` picks the models from
   the run file that it writes. Replace `gdock.dock(...)["models"]` with:
@@ -724,16 +746,16 @@ import init, { list_chains, run_docking, score_structures, select } from "./pkg/
 
 await init();
 
-// The functions take mmCIF text. Give the chain if a text has more than one.
+// The functions take mmCIF text. Give the chains if a text has more than one.
 console.log(list_chains(complexCif)); // ["A", "B"]
 
-const scores = score_structures(complexCif, complexCif, "A", "B", 0.4, 0.05, 3.4);
+const scores = score_structures(complexCif, complexCif, ["A"], ["B"], 0.4, 0.05, 3.4);
 console.log(scores.total);
 
-const pairs = JSON.stringify([[933, 6], [936, 8]]);
+const pairs = JSON.stringify([["A.933", "B.6"], ["A.936", "B.8"]]);
 
 // Step 1: run. This gives the trace of the run and no model.
-const run = run_docking(complexCif, complexCif, "A", "B", pairs);
+const run = run_docking(complexCif, complexCif, ["A"], ["B"], pairs);
 console.log(run.output); // the run file text
 
 // Step 2: select. The run file holds every individual, so a new criterion
@@ -755,23 +777,23 @@ one chain.
 
 | Function | Python function |
 |---|---|
-| `score_structures(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, w_vdw, w_elec, w_desolv, w_clash?)` | `score` |
-| `run_docking(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `run` |
+| `score_structures(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, w_vdw, w_elec, w_desolv, w_clash?)` | `score` |
+| `run_docking(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `run` |
 | `select(run_cif, criterion?, top?, ordered_by?, fcc_cutoff?, contact_distance?, min_cluster_size?, pool?, source?)` | `select` |
-| `generate_restraints(receptor_cif, ligand_cif, receptor_chain?, ligand_chain?, cutoff?, mode?)` | `generate_restraints` |
-| `tbl_to_pairs(tbl)` | `tbl_to_pairs` |
+| `generate_restraints(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, cutoff?, mode?)` | `generate_restraints` |
+| `tbl_to_pairs(tbl, receptor_chains, ligand_chains)` | `tbl_to_pairs` |
 | `list_chains(cif)` | none |
-| `extract_chain(cif, chain?)` | none |
-| `list_residues(cif, chain?)` | none |
+| `extract_chains(cif, chains?)` | none |
+| `list_residues(cif, chains?)` | none |
 
-`list_chains` gives the chains that have ATOM records. `extract_chain` gives
-the mmCIF text of one chain, for example for a viewer. `list_residues` gives
-the sorted residue numbers (`auth_seq_id`) of one chain.
+`list_chains` gives the chains that have ATOM records. `extract_chains` gives
+the mmCIF text of the given chains, for example for a viewer. `list_residues`
+gives the sorted residue numbers (`auth_seq_id`) of those chains.
 
 The differences from the Python functions are:
 
-- `restraint_pairs_json` is a JSON string, for example `"[[10,5],[22,8]]"`.
-  Use `"[]"` for a docking without restraints.
+- `restraint_pairs_json` is a JSON string, for example
+  `'[["A.10","B.5"],["A.22","B.8"]]'`.
 - `max_generations` and `seed` are `BigInt` values, for example `250n`.
 - Each model also has `ligandCif`, the docked ligand without the receptor.
 - There are no `contacts` and `cluster_contacts` functions.
@@ -836,10 +858,10 @@ The Dock tab saves a job as gzip-compressed JSON (`fflate.gzipSync`):
 
 ```text
 {
-  "version": 3,
+  "version": 4,
   "receptor": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "A" },
   "ligand": { "name": "2oob.cif", "text": "...", "chains": ["A", "B"], "chain": "B" },
-  "restraintPairs": [[933, 6], [936, 8]],
+  "restraintPairs": [["A.933", "B.6"], ["A.936", "B.8"]],
   "selection": { "criterion": "rank", "orderedBy": "score", "top": 5 },
   "result": {
     "generationsRun": 66,
@@ -853,8 +875,9 @@ The Dock tab saves a job as gzip-compressed JSON (`fflate.gzipSync`):
 ```
 
 The filename is `gdock_<8hexchars>.gdock`. The hex characters are a djb2 hash
-of receptor + ligand + restraint pairs. Version 1 files had PDB input, and
-version 2 files had the decoys in `output`. The Dock tab does not load them.
+of receptor + ligand + restraint pairs. Version 1 files had PDB input, version
+2 files had the decoys in `output`, and version 3 files wrote a restraint pair
+as two residue numbers. The Dock tab does not load them.
 
 ### Deployment
 

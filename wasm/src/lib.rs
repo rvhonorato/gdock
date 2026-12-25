@@ -21,9 +21,11 @@ fn start() {
     console_error_panic_hook::set_once();
 }
 
-/// Read one chain of mmCIF text. `label` names the input in the error.
-fn read(cif: &str, chain: Option<&str>, label: &str) -> Result<Molecule, JsValue> {
-    api::read_molecule(cif, label, chain).map_err(|e| JsValue::from_str(&e))
+/// Read the chains of a partner from mmCIF text. `label` names the input in
+/// the error. No chain means the single chain of the text.
+fn read(cif: &str, chains: &Option<Vec<String>>, label: &str) -> Result<Molecule, JsValue> {
+    api::read_molecule(cif, label, chains.as_deref().unwrap_or_default())
+        .map_err(|e| JsValue::from_str(&e))
 }
 
 fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
@@ -36,16 +38,17 @@ pub fn list_chains(cif: &str) -> Result<Vec<String>, JsValue> {
     api::list_chains(cif, "structure").map_err(|e| JsValue::from_str(&e))
 }
 
-/// The mmCIF text of one chain. Give no chain if the text has one chain.
+/// The mmCIF text of the given chains. Give no chain if the text has one.
 #[wasm_bindgen]
-pub fn extract_chain(cif: &str, chain: Option<String>) -> Result<String, JsValue> {
-    Ok(read(cif, chain.as_deref(), "structure")?.to_cif_string())
+pub fn extract_chains(cif: &str, chains: Option<Vec<String>>) -> Result<String, JsValue> {
+    Ok(read(cif, &chains, "structure")?.to_cif_string())
 }
 
-/// The residue numbers (`auth_seq_id`) of one chain, sorted, each one time.
+/// The residue numbers (`auth_seq_id`) of the given chains, sorted, each one
+/// time.
 #[wasm_bindgen]
-pub fn list_residues(cif: &str, chain: Option<String>) -> Result<Vec<i32>, JsValue> {
-    let mut residues: Vec<i32> = read(cif, chain.as_deref(), "structure")?
+pub fn list_residues(cif: &str, chains: Option<Vec<String>>) -> Result<Vec<i32>, JsValue> {
+    let mut residues: Vec<i32> = read(cif, &chains, "structure")?
         .0
         .iter()
         .map(|a| i32::from(a.resseq))
@@ -64,22 +67,22 @@ pub struct ScoreResult {
     pub total: f64,
 }
 
-/// Score a receptor-ligand complex. Give a chain if the text has more than
-/// one. `w_clash` defaults to the CLI default.
+/// Score a receptor-ligand complex. Give the chains if the text has more
+/// than one. `w_clash` defaults to the CLI default.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn score_structures(
     receptor_cif: &str,
     ligand_cif: &str,
-    receptor_chain: Option<String>,
-    ligand_chain: Option<String>,
+    receptor_chains: Option<Vec<String>>,
+    ligand_chains: Option<Vec<String>>,
     w_vdw: f64,
     w_elec: f64,
     w_desolv: f64,
     w_clash: Option<f64>,
 ) -> Result<ScoreResult, JsValue> {
-    let receptor = read(receptor_cif, receptor_chain.as_deref(), "receptor")?;
-    let ligand = read(ligand_cif, ligand_chain.as_deref(), "ligand")?;
+    let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
+    let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
 
     let weights = EnergyWeights::new(
         w_vdw,
@@ -156,16 +159,16 @@ struct DockingOutput {
 /// This is the `gdock run` command. It writes the trace of the run and
 /// selects no model: pass `output` to [`select`] to pick the models.
 ///
-/// Give a chain if the text has more than one. `restraint_pairs_json` is a
-/// JSON array of `[receptor_resseq, ligand_resseq]`. The `w_*` weights of the
-/// energy terms default to the CLI defaults.
+/// Give the chains if the text has more than one. `restraint_pairs_json` is a
+/// JSON array of `["A.3", "B.6"]` pairs. The `w_*` weights of the energy terms
+/// default to the CLI defaults.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub fn run_docking(
     receptor_cif: &str,
     ligand_cif: &str,
-    receptor_chain: Option<String>,
-    ligand_chain: Option<String>,
+    receptor_chains: Option<Vec<String>>,
+    ligand_chains: Option<Vec<String>>,
     restraint_pairs_json: &str,
     max_generations: Option<u64>,
     seed: Option<u64>,
@@ -176,14 +179,15 @@ pub fn run_docking(
     w_air: Option<f64>,
     w_clash: Option<f64>,
 ) -> Result<JsValue, JsValue> {
-    let receptor = read(receptor_cif, receptor_chain.as_deref(), "receptor")?;
-    let ligand = read(ligand_cif, ligand_chain.as_deref(), "ligand")?;
+    let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
+    let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
 
-    let pairs: Vec<(i32, i32)> = if restraint_pairs_json.trim().is_empty() {
+    let pairs = if restraint_pairs_json.trim().is_empty() {
         Vec::new()
     } else {
-        serde_json::from_str(restraint_pairs_json)
-            .map_err(|e| JsValue::from_str(&format!("Invalid restraints JSON: {}", e)))?
+        let names: Vec<(String, String)> = serde_json::from_str(restraint_pairs_json)
+            .map_err(|e| JsValue::from_str(&format!("Invalid restraints JSON: {}", e)))?;
+        gdock::restraints::pairs_from_names(names).map_err(|e| JsValue::from_str(&e))?
     };
 
     let defaults = DockParams::default();
@@ -202,17 +206,17 @@ pub fn run_docking(
 
     let run = api::dock(receptor, ligand, &pairs, &params);
     // The browser gives text, not files, so the inputs have generic names.
-    let input = |name: &str, chain: Option<String>| Input {
+    let input = |name: &str, chains: &Option<Vec<String>>| Input {
         path: name.to_string(),
-        chain,
+        chains: chains.clone().unwrap_or_default(),
     };
 
     to_js(&DockingOutput {
         generations_run: run.generations_run as u32,
         converged_early: run.converged_early,
         output: run.to_cif(
-            input("receptor", receptor_chain),
-            input("ligand", ligand_chain),
+            input("receptor", &receptor_chains),
+            input("ligand", &ligand_chains),
             None,
         ),
     })
@@ -305,21 +309,21 @@ pub fn select(
 
 /// Find restraint pairs from the interface of a complex in the bound position.
 ///
-/// Give a chain if the text has more than one. `mode` is "ambig" (all
+/// Give the chains if the text has more than one. `mode` is "ambig" (all
 /// interface residue pairs, the default) or "unambig" (the closest ligand
 /// residue for each receptor residue). `cutoff` defaults to 5.0 Å. Returns an
-/// array of `[receptor_resseq, ligand_resseq]`.
+/// array of `["A.3", "B.6"]` pairs.
 #[wasm_bindgen]
 pub fn generate_restraints(
     receptor_cif: &str,
     ligand_cif: &str,
-    receptor_chain: Option<String>,
-    ligand_chain: Option<String>,
+    receptor_chains: Option<Vec<String>>,
+    ligand_chains: Option<Vec<String>>,
     cutoff: Option<f64>,
     mode: Option<String>,
 ) -> Result<JsValue, JsValue> {
-    let receptor = read(receptor_cif, receptor_chain.as_deref(), "receptor")?;
-    let ligand = read(ligand_cif, ligand_chain.as_deref(), "ligand")?;
+    let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
+    let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
     let cutoff = cutoff.unwrap_or(5.0);
 
     let pairs = match mode.as_deref().unwrap_or("ambig") {
@@ -331,16 +335,23 @@ pub fn generate_restraints(
             )))
         }
     };
-    to_js(&pairs)
+    to_js(&gdock::restraints::pairs_to_names(&pairs))
 }
 
 /// Parse the text of a HADDOCK AIR `.tbl` file.
 ///
-/// Returns an array of `[receptor_resseq, ligand_resseq]`.
+/// The segid of each residue is its chain, so the caller gives the chains of
+/// each partner, separated by commas. Returns an array of `["A.3", "B.6"]`
+/// pairs.
 #[wasm_bindgen]
-pub fn tbl_to_pairs(tbl: &str) -> Result<JsValue, JsValue> {
-    let pairs = parse_tbl(tbl).map_err(|e| JsValue::from_str(&e))?;
-    to_js(&pairs)
+pub fn tbl_to_pairs(
+    tbl: &str,
+    receptor_chains: Vec<String>,
+    ligand_chains: Vec<String>,
+) -> Result<JsValue, JsValue> {
+    let found =
+        parse_tbl(tbl, &receptor_chains, &ligand_chains).map_err(|e| JsValue::from_str(&e))?;
+    to_js(&gdock::restraints::pairs_to_names(&found.pairs))
 }
 
 #[cfg(test)]
@@ -365,8 +376,9 @@ mod tests {
         })
     }
 
-    fn chain(id: &str) -> Option<String> {
-        Some(id.to_string())
+    /// One chain, in the form that every chain argument takes.
+    fn chain(id: &str) -> Option<Vec<String>> {
+        Some(vec![id.to_string()])
     }
 
     fn json(value: JsValue) -> Value {
@@ -406,7 +418,7 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn extract_chain_gives_one_chain() {
-        let ligand = extract_chain(complex(), chain("B")).unwrap();
+        let ligand = extract_chains(complex(), chain("B")).unwrap();
         assert_eq!(list_chains(&ligand).unwrap(), ["B"]);
         // One chain: no chain is needed.
         assert_eq!(
@@ -463,14 +475,14 @@ mod tests {
     #[wasm_bindgen_test]
     fn dock_is_deterministic_for_a_seed() {
         assert_eq!(
-            quick_dock("[[933,6]]")["output"],
-            quick_dock("[[933,6]]")["output"]
+            quick_dock(r#"[["A.1","B.2"]]"#)["output"],
+            quick_dock(r#"[["A.1","B.2"]]"#)["output"]
         );
     }
 
     /// The models of a short run, by one criterion.
     fn quick_select(criterion: Option<&str>, top: Option<usize>) -> serde_json::Value {
-        let run = quick_dock("[[933,6]]");
+        let run = quick_dock(r#"[["A.1","B.2"]]"#);
         json(
             select(
                 run["output"].as_str().unwrap(),
@@ -557,7 +569,7 @@ mod tests {
                 complex(),
                 chain("A"),
                 chain("B"),
-                "[[933,6],[936,8]]",
+                r#"[["A.1","B.2"],["A.2","B.1"]]"#,
                 Some(2),
                 Some(1),
                 Some(20),
@@ -622,9 +634,14 @@ mod tests {
         let tbl = "assign (resid 1 and segid A) (resid 2 and segid B) 2.0 2.0 0.0\n\
                assign (resid 2 and segid B) (resid 1 and segid A) 2.0 2.0 0.0\n";
         assert_eq!(
-            json(tbl_to_pairs(tbl).unwrap()),
-            serde_json::json!([[1, 2]])
+            json(tbl_to_pairs(tbl, vec!["A".to_string()], vec!["B".to_string()]).unwrap()),
+            serde_json::json!([["A.1", "B.2"]])
         );
-        assert!(tbl_to_pairs("assign (resid 1 and segid A) 2.0 2.0 0.0").is_err());
+        assert!(tbl_to_pairs(
+            "assign (resid 1 and segid A) 2.0 2.0 0.0",
+            vec!["A".to_string()],
+            vec!["B".to_string()]
+        )
+        .is_err());
     }
 }

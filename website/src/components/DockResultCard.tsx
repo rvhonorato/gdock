@@ -1,12 +1,12 @@
 import { MolstarViewer } from "./LazyMolstarViewer";
-import type { ModelOutput } from "../hooks/useGdockWasm";
+import type { ModelOutput, Pair } from "../hooks/useGdockWasm";
 import { downloadText } from "./sections/gdock/utils";
 
 interface Props {
   model: ModelOutput;
-  /** The receptor chain only. */
+  /** The receptor chains only. */
   receptorCif: string | null;
-  restraintPairs?: [number, number][];
+  restraintPairs?: Pair[];
 }
 
 export function DockResultCard({ model, receptorCif, restraintPairs }: Props) {

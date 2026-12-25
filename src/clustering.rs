@@ -469,8 +469,8 @@ mod tests {
     /// The same complex with the ligand chain renamed, as two inputs that
     /// share a chain id.
     fn same_chain_inputs() -> (Molecule, Molecule) {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let mut ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let mut ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         for atom in &mut ligand.0 {
             atom.chainid = "A".to_string();
         }
@@ -479,8 +479,8 @@ mod tests {
 
     #[test]
     fn contacts_between_ignores_the_chain_id() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         let two_chains = contacts_between(&receptor, &ligand, 5.0);
 
         let (receptor, ligand) = same_chain_inputs();
@@ -509,8 +509,8 @@ mod tests {
     fn test_calculate_contacts_with_real_data() {
         use crate::structure::combine_molecules;
 
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let complex = combine_molecules(&receptor, &ligand);
         let contacts = calculate_contacts(&complex, 5.0);

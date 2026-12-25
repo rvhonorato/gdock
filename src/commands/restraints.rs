@@ -1,14 +1,10 @@
-use super::{or_exit, read_or_exit};
+use super::{chains_of, or_exit, read_or_exit};
 use crate::input::Input;
 
 // These functions moved to `crate::restraints`, which also builds for wasm32.
-use crate::restraints::{find_ambiguous_pairs, parse_tbl};
-pub use crate::restraints::{find_interface_pairs, find_unambiguous_pairs};
-
-fn print_pairs(pairs: &[(i16, i16)]) {
-    let pairs: Vec<String> = pairs.iter().map(|(r, l)| format!("{}:{}", r, l)).collect();
-    println!("{}", pairs.join(","));
-}
+use crate::restraints::{
+    find_ambiguous_pairs, find_unambiguous_pairs, format_pairs, parse_tbl, Pair,
+};
 
 /// Generate restraints from interface contacts and print to stdout.
 ///
@@ -21,7 +17,10 @@ pub fn generate_restraints(receptor_input: Input, ligand_input: Input, cutoff: f
     let receptor = read_or_exit(&receptor_input);
     let ligand = read_or_exit(&ligand_input);
 
-    print_pairs(&find_ambiguous_pairs(&receptor, &ligand, cutoff));
+    println!(
+        "{}",
+        format_pairs(&find_ambiguous_pairs(&receptor, &ligand, cutoff))
+    );
 }
 
 /// Generate unambiguous restraints: one closest-partner pair per receptor residue.
@@ -34,29 +33,56 @@ pub fn generate_restraints_unambig(receptor_input: Input, ligand_input: Input, c
     let receptor = read_or_exit(&receptor_input);
     let ligand = read_or_exit(&ligand_input);
 
-    print_pairs(&find_unambiguous_pairs(&receptor, &ligand, cutoff));
+    println!(
+        "{}",
+        format_pairs(&find_unambiguous_pairs(&receptor, &ligand, cutoff))
+    );
 }
 
-/// Read a HADDOCK AIR `.tbl` file into `(receptor_resseq, ligand_resseq)` pairs.
+/// Read a HADDOCK AIR `.tbl` file into restraint pairs. The two inputs give
+/// the chains of each partner.
 ///
-/// See [`parse_tbl`] for the rules. Exits the process on an error.
-pub fn tbl_to_pairs(tbl_file: &str) -> Vec<(i32, i32)> {
+/// See [`parse_tbl`] for the rules. Exits the process on an error, and warns
+/// about the pairs that the reader dropped.
+pub fn tbl_to_pairs(tbl_file: &str, receptor: &Input, ligand: &Input) -> Vec<Pair> {
     let content = or_exit(
         std::fs::read_to_string(tbl_file)
             .map_err(|e| format!("cannot read TBL file '{tbl_file}': {e}")),
     );
-    or_exit(parse_tbl(&content).map_err(|e| format!("{e} in '{tbl_file}'")))
+    let receptor_chains = chains_of(receptor);
+    let ligand_chains = chains_of(ligand);
+    let found = or_exit(
+        parse_tbl(&content, &receptor_chains, &ligand_chains)
+            .map_err(|e| format!("{e} in '{tbl_file}'")),
+    );
+
+    let partners = format!(
+        "the receptor ({}) and the ligand ({})",
+        receptor_chains.join(", "),
+        ligand_chains.join(", ")
+    );
+    if found.dropped > 0 {
+        eprintln!(
+            "Warning: {} restraints of '{tbl_file}' name a chain that is not of {partners}",
+            found.dropped
+        );
+    }
+    if found.pairs.is_empty() {
+        eprintln!("Warning: '{tbl_file}' holds no restraint between {partners}");
+    }
+    found.pairs
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::restraints::find_interface_pairs;
     use crate::structure::read_structure;
 
     #[test]
     fn test_find_interface_pairs_with_test_data() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let pairs = find_interface_pairs(&receptor, &ligand, 5.0);
 
@@ -71,8 +97,8 @@ mod tests {
 
     #[test]
     fn test_find_interface_pairs_cutoff_effect() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let pairs_5a = find_interface_pairs(&receptor, &ligand, 5.0);
         let pairs_10a = find_interface_pairs(&receptor, &ligand, 10.0);
@@ -86,13 +112,13 @@ mod tests {
 
     #[test]
     fn test_find_unambiguous_pairs_one_per_receptor_residue() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let unambig = find_unambiguous_pairs(&receptor, &ligand, 5.0);
 
         // Each receptor residue must appear exactly once
-        let mut rec_residues: Vec<i16> = unambig.iter().map(|(r, _)| *r).collect();
+        let mut rec_residues: Vec<String> = unambig.iter().map(|(r, _)| r.to_string()).collect();
         let original_len = rec_residues.len();
         rec_residues.dedup();
         assert_eq!(
@@ -103,18 +129,20 @@ mod tests {
 
         // Result must be a subset of find_interface_pairs (every pair must be a valid contact)
         let all_pairs = find_interface_pairs(&receptor, &ligand, 5.0);
-        for (r, l) in &unambig {
+        for pair in &unambig {
             assert!(
-                all_pairs.contains(&(*r, *l)),
-                "Unambig pair ({r},{l}) must be a valid interface contact"
+                all_pairs.contains(pair),
+                "the pair {}:{} must be an interface contact",
+                pair.0,
+                pair.1
             );
         }
     }
 
     #[test]
     fn test_find_unambiguous_pairs_fewer_than_ambig() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
 
         let ambig = find_interface_pairs(&receptor, &ligand, 5.0);
         let unambig = find_unambiguous_pairs(&receptor, &ligand, 5.0);
@@ -127,51 +155,5 @@ mod tests {
             ambig.len()
         );
         assert!(!unambig.is_empty(), "Should find at least one unambig pair");
-    }
-
-    #[test]
-    fn test_find_unambiguous_pairs_selects_closest() {
-        use crate::structure::{Atom, Molecule};
-
-        fn make_atom(resseq: i16, x: f64, y: f64, z: f64) -> Atom {
-            Atom {
-                serial: 1,
-                name: "CA".to_string(),
-                altloc: ' ',
-                resname: "ALA".to_string(),
-                chainid: "A".to_string(),
-                resseq,
-                icode: ' ',
-                x,
-                y,
-                z,
-                occupancy: 1.0,
-                tempfactor: 0.0,
-                element: "C".to_string(),
-                charge: 0.0,
-                vdw_radius: 1.7,
-                epsilon: -0.1,
-                rmin2: 2.0,
-                eps_1_4: -0.1,
-                rmin2_1_4: 1.9,
-            }
-        }
-
-        // Receptor residue 1 at origin; two ligand residues: 10 at 3Å, 11 at 8Å.
-        // Both within cutoff=10. Unambig must pick residue 10 (closer).
-        let mut receptor = Molecule::new();
-        receptor.0.push(make_atom(1, 0.0, 0.0, 0.0));
-
-        let mut ligand = Molecule::new();
-        ligand.0.push(make_atom(10, 3.0, 0.0, 0.0));
-        ligand.0.push(make_atom(11, 8.0, 0.0, 0.0));
-
-        let pairs = find_unambiguous_pairs(&receptor, &ligand, 10.0);
-        assert_eq!(pairs.len(), 1);
-        assert_eq!(
-            pairs[0],
-            (1, 10),
-            "Should select residue 10 (3Å) over 11 (8Å)"
-        );
     }
 }

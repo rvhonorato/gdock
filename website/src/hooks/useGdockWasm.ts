@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import init, {
   score_structures,
   ScoreResult,
-  extract_chain,
+  extract_chains,
   generate_restraints,
   list_chains,
   list_residues,
@@ -28,6 +28,25 @@ export interface Structure {
   chain: string | null;
 }
 
+/** The chains of a partner, in the form that the wasm functions take. */
+function chainList(s: Structure): string[] | undefined {
+  return s.chain ? [s.chain] : undefined;
+}
+
+/** A restraint pair: the receptor residue and the ligand residue. */
+export type Pair = [string, string];
+
+/** The name of a residue, as a restraint pair holds it. */
+export function residueName(chain: string, resseq: number): string {
+  return `${chain}.${resseq}`;
+}
+
+/** The chain and the number of a residue name such as `A.933`. */
+export function parseResidueName(name: string): { chain: string; resseq: number } {
+  const dot = name.lastIndexOf('.');
+  return { chain: name.slice(0, dot), resseq: Number(name.slice(dot + 1)) };
+}
+
 /** Read the chains of an mmCIF file. A file with one chain has it chosen. */
 export async function loadStructure(name: string, text: string): Promise<Structure> {
   await ensureInit();
@@ -36,16 +55,16 @@ export async function loadStructure(name: string, text: string): Promise<Structu
   return { name, text, chains, chain: chains.length === 1 ? chains[0] : null };
 }
 
-/** The mmCIF text of the chosen chain only, for the viewer. */
+/** The mmCIF text of the chosen chains only, for the viewer. */
 export async function extractChain(s: Structure): Promise<string> {
   await ensureInit();
-  return extract_chain(s.text, s.chain);
+  return extract_chains(s.text, chainList(s));
 }
 
 /** The residue numbers of the chosen chain, sorted. */
 export async function listResidues(s: Structure): Promise<number[]> {
   await ensureInit();
-  return Array.from(list_residues(s.text, s.chain));
+  return Array.from(list_residues(s.text, chainList(s)));
 }
 
 /** Run a wasm call again when the structure or its chain changes. */
@@ -86,7 +105,7 @@ export async function scoreStructures(
 ): Promise<ScoreOutput> {
   await ensureInit();
   const result: ScoreResult = score_structures(
-    receptor.text, ligand.text, receptor.chain, ligand.chain, wVdw, wElec, wDesolv,
+    receptor.text, ligand.text, chainList(receptor), chainList(ligand), wVdw, wElec, wDesolv,
   );
   return {
     vdw: result.vdw,
@@ -140,17 +159,26 @@ export async function generateRestraints(
   ligand: Structure,
   cutoff?: number,
   mode?: 'ambig' | 'unambig',
-): Promise<[number, number][]> {
+): Promise<Pair[]> {
   await ensureInit();
   return generate_restraints(
-    receptor.text, ligand.text, receptor.chain, ligand.chain, cutoff, mode,
-  ) as [number, number][];
+    receptor.text, ligand.text, chainList(receptor), chainList(ligand), cutoff, mode,
+  ) as Pair[];
 }
 
-/** Restraint pairs from the text of a HADDOCK AIR .tbl file. */
-export async function tblToPairs(tbl: string): Promise<[number, number][]> {
+/**
+ * Restraint pairs from the text of a HADDOCK AIR .tbl file.
+ *
+ * The segid of a residue is its chain, so the two partners say which residue
+ * belongs to which.
+ */
+export async function tblToPairs(
+  tbl: string,
+  receptor: Structure,
+  ligand: Structure,
+): Promise<Pair[]> {
   await ensureInit();
-  return tbl_to_pairs(tbl) as [number, number][];
+  return tbl_to_pairs(tbl, chainList(receptor) ?? [], chainList(ligand) ?? []) as Pair[];
 }
 
 /** How the models are picked from a run. */
@@ -207,15 +235,15 @@ function inWorker<T>(job: Record<string, unknown>): Promise<T> {
 export function runDocking(
   receptor: Structure,
   ligand: Structure,
-  restraintPairs?: [number, number][],
+  restraintPairs?: Pair[],
   options: DockingOptions = {},
 ): Promise<DockingOutput> {
   return inWorker<DockingOutput>({
     kind: 'dock',
     receptorCif: receptor.text,
     ligandCif: ligand.text,
-    receptorChain: receptor.chain,
-    ligandChain: ligand.chain,
+    receptorChains: chainList(receptor),
+    ligandChains: chainList(ligand),
     restraintPairs,
     ...options,
   })

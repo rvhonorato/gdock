@@ -28,8 +28,8 @@ const steps = [
     code: `# Download a complex from the PDB: chain A is the receptor, chain B is the ligand
 curl -sL https://files.rcsb.org/download/2OOB.cif -o 2oob.cif
 
-# Restraints format: receptor_resid:ligand_resid pairs
-# Example: 933:6,936:8,940:42,941:44,946:45,950:46`,
+# Restraints format: receptor:ligand pairs, each residue as CHAIN.NUMBER
+# Example: A.933:B.6,A.936:B.8,A.940:B.42,A.941:B.44,A.946:B.45,A.950:B.46`,
     note: null,
   },
   {
@@ -39,7 +39,7 @@ curl -sL https://files.rcsb.org/download/2OOB.cif -o 2oob.cif
     code: `gdock run \\
   --receptor 2oob.cif:A \\
   --ligand 2oob.cif:B \\
-  --restraints 933:6,936:8,940:42,941:44,946:45,950:46`,
+  --restraints A.933:B.6,A.936:B.8,A.940:B.42,A.941:B.44,A.946:B.45,A.950:B.46`,
     note: null,
   },
   {

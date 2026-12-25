@@ -102,8 +102,8 @@ pub fn read(content: &str, source: &str) -> Result<Record, String> {
     // reject the file is read before them.
     let settings = read_settings(&block, source)?;
     let run = read_run(&block, source)?;
-    let receptor = cif::read_model(&block, source, RECEPTOR_MODEL, None)?;
-    let start_ligand = cif::read_model(&block, source, LIGAND_MODEL, None)?;
+    let receptor = cif::read_model(&block, source, RECEPTOR_MODEL)?;
+    let start_ligand = cif::read_model(&block, source, LIGAND_MODEL)?;
     let individuals = read_individuals(&block, source)?;
     if individuals.is_empty() {
         return Err(format!(
@@ -335,27 +335,32 @@ mod tests {
     fn input(chain: &str) -> Input {
         Input {
             path: "data/2oob.cif.gz".to_string(),
-            chain: Some(chain.to_string()),
+            chains: vec![chain.to_string()],
         }
     }
 
     /// A short run, and the file text that it writes.
     fn run_file() -> String {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         let params = DockParams {
             max_generations: 2,
             population_size: 10,
             ..DockParams::default()
         };
-        let run = dock(receptor, ligand, &[(933, 6)], &params);
+        let run = dock(
+            receptor,
+            ligand,
+            &crate::restraints::parse_pairs("A.933:B.6").unwrap(),
+            &params,
+        );
         run.to_cif(input("A"), input("B"), None)
     }
 
     #[test]
     fn read_gives_back_what_the_run_wrote() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         let start = crate::utils::position_ligand(&receptor, ligand);
         let text = run_file();
 
@@ -389,14 +394,19 @@ mod tests {
         // The run file holds no decoy coordinates. This test rebuilds the
         // decoy of every Hall of Fame entry of a live run from the file, and
         // compares each one against the live run atom by atom.
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         let params = DockParams {
             max_generations: 2,
             population_size: 10,
             ..DockParams::default()
         };
-        let run = dock(receptor, ligand, &[(933, 6)], &params);
+        let run = dock(
+            receptor,
+            ligand,
+            &crate::restraints::parse_pairs("A.933:B.6").unwrap(),
+            &params,
+        );
         let entries = run.entries().to_vec();
         let text = run.to_cif(input("A"), input("B"), None);
         let record = read(&text, "run.cif").unwrap();
@@ -427,8 +437,8 @@ mod tests {
 
     #[test]
     fn a_run_with_a_reference_gives_the_metrics_of_each_individual() {
-        let receptor = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
-        let ligand = read_structure("data/2oob.cif.gz", Some("B")).unwrap();
+        let receptor = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
+        let ligand = read_structure("data/2oob.cif.gz", &["B"]).unwrap();
         let reference = crate::evaluator::Evaluator::new(receptor.clone(), ligand.clone());
         let params = DockParams {
             max_generations: 1,
@@ -454,7 +464,7 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_a_run_file_gives_a_clear_error() {
-        let molecule = read_structure("data/2oob.cif.gz", Some("A")).unwrap();
+        let molecule = read_structure("data/2oob.cif.gz", &["A"]).unwrap();
         let error = read(&molecule.to_cif_string(), "plain.cif").unwrap_err();
         assert!(error.contains("_ma_software_parameter"), "{error}");
         assert!(error.contains("plain.cif"), "{error}");
