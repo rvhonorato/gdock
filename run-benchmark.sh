@@ -12,7 +12,7 @@ BENCHMARK_DIR="${ROOT_DIR}/benchmark"
 cd "$BENCHMARK_DIR"
 
 echo "===== Step 0: Download and prepare BM5.5 ====="
-./00_download_bm5.sh
+python3 00_download_bm5.py
 echo
 
 for binary in "${BINARY_DIR}"/gdock-*; do
