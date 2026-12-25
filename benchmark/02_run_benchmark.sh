@@ -13,7 +13,7 @@ if [[ -z "${GDOCK_VERSION:-}" ]]; then
   echo "ERROR: GDOCK_VERSION is not set. Run: export GDOCK_VERSION=v2.0.0-rc.2"
   exit 1
 fi
-GDOCK="${SCRIPT_DIR}/../binary/gdock-${GDOCK_VERSION}"
+GDOCK="${SCRIPT_DIR}/binary/gdock-${GDOCK_VERSION}"
 if [[ ! -x "$GDOCK" ]]; then
   echo "ERROR: Binary not found or not executable: $GDOCK"
   exit 1

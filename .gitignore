@@ -178,3 +178,6 @@ test-results/
 
 # Build output (py/dist, website/dist)
 dist/
+
+# Benchmark binaries, built by benchmark/build_binaries.sh
+benchmark/binary/

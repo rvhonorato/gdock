@@ -6,7 +6,7 @@
 set -euo pipefail
 
 ROOT_DIR="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "$0")" && pwd)}"
-BINARY_DIR="${ROOT_DIR}/binary"
+BINARY_DIR="${ROOT_DIR}/benchmark/binary"
 CALIBRATION_DIR="${ROOT_DIR}/calibration"
 
 # Calibration produces a single optimized weight set, so it runs against ONE

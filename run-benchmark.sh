@@ -6,12 +6,16 @@
 set -euo pipefail
 
 ROOT_DIR="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "$0")" && pwd)}"
-BINARY_DIR="${ROOT_DIR}/binary"
+BINARY_DIR="${BENCHMARK_DIR}/binary"
 BENCHMARK_DIR="${ROOT_DIR}/benchmark"
+
+echo "===== Step 0: Build one binary for each tag ====="
+"${BENCHMARK_DIR}/build_binaries.sh"
+echo
 
 cd "$BENCHMARK_DIR"
 
-echo "===== Step 0: Download and prepare BM5.5 ====="
+echo "===== Step 1: Download and prepare BM5.5 ====="
 python3 00_download_bm5.py
 echo
 
@@ -22,7 +26,7 @@ for binary in "${BINARY_DIR}"/gdock-*; do
 
   echo "===== Running benchmark for gdock ${GDOCK_VERSION} ====="
 
-  echo "--- Step 1: Generate restraints ---"
+  echo "--- Step 2: Generate restraints ---"
   ./01_generate_restraints.sh
   echo
 
