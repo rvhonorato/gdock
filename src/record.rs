@@ -213,10 +213,8 @@ fn read_settings(block: &Block, source: &str) -> Result<Settings, String> {
             seed: count("seed")?,
             weights: EnergyWeights {
                 vdw: number("w_vdw")?,
-                elec: number("w_elec")?,
                 desolv: number("w_desolv")?,
                 air: number("w_air")?,
-                clash: number("w_clash")?,
             },
         },
         convergence_window: count("convergence_window")?,
@@ -275,10 +273,8 @@ fn read_individuals(block: &Block, source: &str) -> Result<Vec<Individual>, Stri
         .collect::<Result<Vec<_>, _>>()?;
     let score = table.column("score")?;
     let vdw = table.column("vdw")?;
-    let elec = table.column("elec")?;
     let desolv = table.column("desolv")?;
     let air = table.column("air")?;
-    let clash = table.column("clash")?;
     let penalty = table.column("restraint_penalty")?;
     let dockq = table.column("dockq")?;
     let irmsd = table.column("irmsd")?;
@@ -297,10 +293,8 @@ fn read_individuals(block: &Block, source: &str) -> Result<Vec<Individual>, Stri
             genes: all_genes,
             fitness: real(score, "score")?,
             vdw: real(vdw, "vdw")?,
-            elec: real(elec, "elec")?,
             desolv: real(desolv, "desolv")?,
             air: real(air, "air")?,
-            clash: real(clash, "clash")?,
             generation: table.value(row, generation, "generation", number)?,
             individual: table.value(row, individual, "individual", number)?,
         };

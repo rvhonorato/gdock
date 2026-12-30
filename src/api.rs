@@ -26,9 +26,7 @@ pub use crate::cif::{list_chains, read_molecule};
 #[derive(Debug, Clone, Copy)]
 pub struct Score {
     pub vdw: f64,
-    pub elec: f64,
     pub desolv: f64,
-    pub clash: f64,
     /// Weighted sum of the terms above. It has no AIR term.
     pub total: f64,
 }
@@ -36,18 +34,9 @@ pub struct Score {
 /// Score a complex as the CLI `score` command does, without restraints.
 pub fn score(receptor: &Molecule, ligand: &Molecule, weights: &EnergyWeights) -> Score {
     let vdw = fitness::vdw_energy(receptor, ligand);
-    let elec = fitness::elec_energy(receptor, ligand);
     let desolv = fitness::desolv_energy(receptor, ligand);
-    let clash = fitness::count_clashes(receptor, ligand).0 as f64;
-    let total =
-        weights.vdw * vdw + weights.elec * elec + weights.desolv * desolv + weights.clash * clash;
-    Score {
-        vdw,
-        elec,
-        desolv,
-        clash,
-        total,
-    }
+    let total = weights.vdw * vdw + weights.desolv * desolv;
+    Score { vdw, desolv, total }
 }
 
 /// Settings for [`dock`]. The defaults are the CLI defaults.
@@ -217,7 +206,7 @@ mod tests {
         let (receptor, ligand) = inputs();
         let w = EnergyWeights::default();
         let s = score(&receptor, &ligand, &w);
-        let expected = w.vdw * s.vdw + w.elec * s.elec + w.desolv * s.desolv + w.clash * s.clash;
+        let expected = w.vdw * s.vdw + w.desolv * s.desolv;
         assert!(s.total.is_finite());
         assert!((s.total - expected).abs() < 1e-9);
     }

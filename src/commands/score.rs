@@ -21,11 +21,11 @@ pub fn score(
         reference.as_ref(),
     ));
 
-    let mut columns = vec!["score", "vdw", "elec", "desolv", "clash"];
+    let mut columns = vec!["score", "vdw", "desolv"];
     if restraint_pairs.is_some() {
         columns.push("air");
     }
-    columns.extend(["w_vdw", "w_elec", "w_desolv", "w_air", "w_clash"]);
+    columns.extend(["w_vdw", "w_desolv", "w_air"]);
     if reference.is_some() {
         columns.extend(["dockq", "lrmsd", "irmsd", "fnat"]);
     }
@@ -46,19 +46,15 @@ pub fn score(
     let mut values = vec![
         format!("{:.3}", terms.total + weights.air * air),
         format!("{:.3}", terms.vdw),
-        format!("{:.3}", terms.elec),
         format!("{:.3}", terms.desolv),
-        terms.clash.to_string(),
     ];
     if restraint_pairs.is_some() {
         values.push(format!("{air:.3}"));
     }
     values.extend([
         weights.vdw.to_string(),
-        weights.elec.to_string(),
         weights.desolv.to_string(),
         weights.air.to_string(),
-        weights.clash.to_string(),
     ]);
 
     // The DockQ metrics need a reference complex.

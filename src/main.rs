@@ -1,8 +1,6 @@
 use gdock::commands::{self, or_exit};
 use gdock::constants;
-use gdock::constants::{
-    DEFAULT_W_AIR, DEFAULT_W_CLASH, DEFAULT_W_DESOLV, DEFAULT_W_ELEC, DEFAULT_W_VDW,
-};
+use gdock::constants::{DEFAULT_W_AIR, DEFAULT_W_DESOLV, DEFAULT_W_VDW};
 use gdock::input;
 use gdock::restraints;
 use gdock::select;
@@ -83,11 +81,6 @@ fn main() {
             .value_name("WEIGHT")
             .help("Weight for VDW energy term")
             .value_parser(clap::value_parser!(f64)),
-        clap::Arg::new("w_elec")
-            .long("w_elec")
-            .value_name("WEIGHT")
-            .help("Weight for electrostatic energy term")
-            .value_parser(clap::value_parser!(f64)),
         clap::Arg::new("w_desolv")
             .long("w_desolv")
             .value_name("WEIGHT")
@@ -97,11 +90,6 @@ fn main() {
             .long("w_air")
             .value_name("WEIGHT")
             .help("Weight for AIR restraint energy term")
-            .value_parser(clap::value_parser!(f64)),
-        clap::Arg::new("w_clash")
-            .long("w_clash")
-            .value_name("WEIGHT")
-            .help("Weight for the clash-count penalty term (0 to disable)")
             .value_parser(clap::value_parser!(f64)),
     ];
 
@@ -322,10 +310,6 @@ fn main() {
                     .copied()
                     .unwrap_or(DEFAULT_W_VDW),
                 sub_m
-                    .get_one::<f64>("w_elec")
-                    .copied()
-                    .unwrap_or(DEFAULT_W_ELEC),
-                sub_m
                     .get_one::<f64>("w_desolv")
                     .copied()
                     .unwrap_or(DEFAULT_W_DESOLV),
@@ -333,10 +317,6 @@ fn main() {
                     .get_one::<f64>("w_air")
                     .copied()
                     .unwrap_or(DEFAULT_W_AIR),
-                sub_m
-                    .get_one::<f64>("w_clash")
-                    .copied()
-                    .unwrap_or(DEFAULT_W_CLASH),
             );
 
             let output_dir = sub_m.get_one::<String>("output-dir").cloned();
@@ -410,10 +390,6 @@ fn main() {
                     .copied()
                     .unwrap_or(DEFAULT_W_VDW),
                 sub_m
-                    .get_one::<f64>("w_elec")
-                    .copied()
-                    .unwrap_or(DEFAULT_W_ELEC),
-                sub_m
                     .get_one::<f64>("w_desolv")
                     .copied()
                     .unwrap_or(DEFAULT_W_DESOLV),
@@ -421,10 +397,6 @@ fn main() {
                     .get_one::<f64>("w_air")
                     .copied()
                     .unwrap_or(DEFAULT_W_AIR),
-                sub_m
-                    .get_one::<f64>("w_clash")
-                    .copied()
-                    .unwrap_or(DEFAULT_W_CLASH),
             );
 
             commands::score::score(receptor, ligand, restraint_pairs, reference, weights);

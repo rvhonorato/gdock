@@ -88,18 +88,14 @@ pub(crate) fn header(
         num_restraints.to_string().bold()
     );
     println!(
-        "  {}  {} {:.2}   {} {:.2}   {} {:.2}   {} {:.2}   {} {:.2}",
+        "  {}  {} {:.2}   {} {:.2}   {} {:.2}",
         "Weights   ".truecolor(160, 160, 160),
         "vdw".truecolor(160, 160, 160),
         weights.vdw,
-        "elec".truecolor(160, 160, 160),
-        weights.elec,
         "desolv".truecolor(160, 160, 160),
         weights.desolv,
         "air".truecolor(160, 160, 160),
-        weights.air,
-        "clash".truecolor(160, 160, 160),
-        weights.clash
+        weights.air
     );
     println!("\n{}", rule.truecolor(160, 160, 160));
     println!("{}\n", rule.truecolor(160, 160, 160));

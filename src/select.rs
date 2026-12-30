@@ -52,34 +52,23 @@ impl Criterion {
 pub enum Term {
     Score,
     Vdw,
-    Elec,
     Desolv,
     Air,
-    Clash,
 }
 
 impl Term {
     /// Every term, in the sequence of [`Term::NAMES`].
-    pub const ALL: [Term; 6] = [
-        Term::Score,
-        Term::Vdw,
-        Term::Elec,
-        Term::Desolv,
-        Term::Air,
-        Term::Clash,
-    ];
+    pub const ALL: [Term; 4] = [Term::Score, Term::Vdw, Term::Desolv, Term::Air];
 
     /// Every name, for the CLI to accept.
-    pub const NAMES: [&'static str; 6] = ["score", "vdw", "elec", "desolv", "air", "clash"];
+    pub const NAMES: [&'static str; 4] = ["score", "vdw", "desolv", "air"];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Term::Score => "score",
             Term::Vdw => "vdw",
-            Term::Elec => "elec",
             Term::Desolv => "desolv",
             Term::Air => "air",
-            Term::Clash => "clash",
         }
     }
 
@@ -92,10 +81,8 @@ impl Term {
         match self {
             Term::Score => entry.fitness,
             Term::Vdw => entry.vdw,
-            Term::Elec => entry.elec,
             Term::Desolv => entry.desolv,
             Term::Air => entry.air,
-            Term::Clash => entry.clash,
         }
     }
 }
