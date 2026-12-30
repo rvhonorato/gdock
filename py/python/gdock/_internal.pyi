@@ -7,10 +7,10 @@ def score(
     ligand_cif: str,
     receptor_chains: Optional[list[str]] = None,
     ligand_chains: Optional[list[str]] = None,
-    w_vdw: float = 0.4,
-    w_elec: float = 0.05,
-    w_desolv: float = 3.4,
-    w_clash: float = 1.0,
+    w_vdw: float = 1.0,
+    w_elec: float = 0.0,
+    w_desolv: float = 0.025,
+    w_clash: float = 0.107,
 ) -> dict[str, float]:
     """Score a receptor-ligand complex.
 
@@ -30,11 +30,11 @@ def dock(
     population_size: Optional[int] = None,
     ncores: Optional[int] = None,
     seed: Optional[int] = None,
-    w_vdw: float = 0.4,
-    w_elec: float = 0.05,
-    w_desolv: float = 3.4,
+    w_vdw: float = 1.0,
+    w_elec: float = 0.0,
+    w_desolv: float = 0.025,
     w_air: float = 1.0,
-    w_clash: float = 1.0,
+    w_clash: float = 0.107,
 ) -> dict:
     """Run the genetic algorithm docking pipeline.
 
