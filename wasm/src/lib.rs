@@ -440,7 +440,8 @@ mod tests {
             None,
         )
         .unwrap();
-        let expected = 0.4 * s.vdw + 0.05 * s.elec + 3.4 * s.desolv + s.clash;
+        let expected =
+            0.4 * s.vdw + 0.05 * s.elec + 3.4 * s.desolv + constants::DEFAULT_W_CLASH * s.clash;
         assert!(s.total.is_finite());
         assert!((s.total - expected).abs() < 1e-9);
     }

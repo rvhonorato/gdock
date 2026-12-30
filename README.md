@@ -557,7 +557,7 @@ result = gdock.run(complex_cif, complex_cif, **chains, restraints="ambig.tbl")
 
 ```python
 score(receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None,
-      w_vdw=0.4, w_elec=0.05, w_desolv=3.4, w_clash=1.0) -> dict
+      w_vdw=1.0, w_elec=0.0, w_desolv=0.025, w_clash=0.107) -> dict
 ```
 
 Calculates the energy terms of a complex, without restraints. The result has
@@ -576,11 +576,11 @@ run(
     population_size=None,  # default: 150
     ncores=None,           # default: all available
     seed=None,             # default: 42
-    w_vdw=0.4,
-    w_elec=0.05,
-    w_desolv=3.4,
+    w_vdw=1.0,
+    w_elec=0.0,
+    w_desolv=0.025,
     w_air=1.0,
-    w_clash=1.0,
+    w_clash=0.107,
 ) -> dict
 ```
 
@@ -750,7 +750,7 @@ await init();
 // The functions take mmCIF text. Give the chains if a text has more than one.
 console.log(list_chains(complexCif)); // ["A", "B"]
 
-const scores = score_structures(complexCif, complexCif, ["A"], ["B"], 0.4, 0.05, 3.4);
+const scores = score_structures(complexCif, complexCif, ["A"], ["B"], 1.0, 0.0, 0.025);
 console.log(scores.total);
 
 const pairs = JSON.stringify([["A.933", "B.6"], ["A.936", "B.8"]]);

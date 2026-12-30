@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  SCORE_WEIGHTS,
   scoreStructures,
   useChainCif,
   type ScoreOutput,
@@ -97,7 +98,8 @@ export function ScoreJob() {
             </tbody>
           </table>
           <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">
-            Weights: VDW×0.4 · Elec×0.05 · Desolv×3.4 · Clash×1
+            {`Weights: VDW×${SCORE_WEIGHTS.vdw} · Elec×${SCORE_WEIGHTS.elec}`
+              + ` · Desolv×${SCORE_WEIGHTS.desolv} · Clash×${SCORE_WEIGHTS.clash}`}
           </p>
         </div>
       )}

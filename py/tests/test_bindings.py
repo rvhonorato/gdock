@@ -77,7 +77,7 @@ def test_score_total_includes_clash():
     # The two CA atoms overlap, so the clash count is not zero.
     overlapping = complex_cif(ligand_x=(0.5, 4.3))
     with_clash = gdock.score(
-        overlapping, overlapping, **CHAINS, w_vdw=0.0, w_elec=0.0, w_desolv=0.0
+        overlapping, overlapping, **CHAINS, w_vdw=0.0, w_elec=0.0, w_desolv=0.0, w_clash=1.0
     )
     assert with_clash["clash"] > 0
     assert with_clash["total"] == with_clash["clash"]

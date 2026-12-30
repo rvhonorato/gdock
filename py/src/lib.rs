@@ -44,10 +44,10 @@ fn to_py<T: Serialize>(py: Python<'_>, value: &T) -> PyResult<Py<PyAny>> {
 ///                      has more than one chain
 ///     ligand_chains: chains of the ligand, as a list; needed if the text has
 ///                    more than one chain
-///     w_vdw: Weight for van der Waals energy (default: 0.4)
-///     w_elec: Weight for electrostatic energy (default: 0.05)
-///     w_desolv: Weight for desolvation energy (default: 3.4)
-///     w_clash: Weight for the clash count (default: 1.0)
+///     w_vdw: Weight for van der Waals energy (default: 1.0)
+///     w_elec: Weight for electrostatic energy (default: 0.0)
+///     w_desolv: Weight for desolvation energy (default: 0.025)
+///     w_clash: Weight for the clash count (default: 0.107)
 ///
 /// Returns:
 ///     dict with keys: vdw, elec, desolv, clash, total
@@ -148,11 +148,11 @@ struct RunResult {
 ///     population_size: Number of individuals in the GA population (default: 150)
 ///     ncores: Number of CPU threads for parallel fitness evaluation (default: all available)
 ///     seed: Random seed for reproducibility (default: 42)
-///     w_vdw: Weight for van der Waals energy (default: 0.4)
-///     w_elec: Weight for electrostatic energy (default: 0.05)
-///     w_desolv: Weight for desolvation energy (default: 3.4)
+///     w_vdw: Weight for van der Waals energy (default: 1.0)
+///     w_elec: Weight for electrostatic energy (default: 0.0)
+///     w_desolv: Weight for desolvation energy (default: 0.025)
 ///     w_air: Weight for the restraint (AIR) energy (default: 1.0)
-///     w_clash: Weight for the clash-count penalty (default: 1.0)
+///     w_clash: Weight for the clash-count penalty (default: 0.107)
 ///
 /// Returns:
 ///     dict with keys:
