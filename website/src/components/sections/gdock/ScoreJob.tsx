@@ -80,16 +80,8 @@ export function ScoreJob() {
                 <td className="py-2 text-right font-mono text-slate-900 dark:text-white">{result.vdw.toFixed(4)}</td>
               </tr>
               <tr>
-                <td className="py-2 pr-6 text-slate-700 dark:text-slate-300">Electrostatic</td>
-                <td className="py-2 text-right font-mono text-slate-900 dark:text-white">{result.elec.toFixed(4)}</td>
-              </tr>
-              <tr>
                 <td className="py-2 pr-6 text-slate-700 dark:text-slate-300">Desolvation</td>
                 <td className="py-2 text-right font-mono text-slate-900 dark:text-white">{result.desolv.toFixed(4)}</td>
-              </tr>
-              <tr>
-                <td className="py-2 pr-6 text-slate-700 dark:text-slate-300">Clashes</td>
-                <td className="py-2 text-right font-mono text-slate-900 dark:text-white">{result.clash.toFixed(4)}</td>
               </tr>
               <tr className="border-t-2 border-slate-300 dark:border-slate-600 font-semibold">
                 <td className="py-2 pr-6 text-slate-900 dark:text-white">Total (weighted)</td>
@@ -98,8 +90,7 @@ export function ScoreJob() {
             </tbody>
           </table>
           <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">
-            {`Weights: VDW×${SCORE_WEIGHTS.vdw} · Elec×${SCORE_WEIGHTS.elec}`
-              + ` · Desolv×${SCORE_WEIGHTS.desolv} · Clash×${SCORE_WEIGHTS.clash}`}
+            {`Weights: VDW×${SCORE_WEIGHTS.vdw} · Desolv×${SCORE_WEIGHTS.desolv}`}
           </p>
         </div>
       )}

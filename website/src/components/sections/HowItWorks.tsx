@@ -12,21 +12,14 @@ const algorithmDetails = [
 const energyTerms = [
   {
     term: 'E_{vdw}',
-    weight: 'w = 0.4',
+    weight: 'w = 1.0',
     formula: String.raw`E_{vdw} = \varepsilon_{ij} \left[ \left(\frac{r_{min}^6}{r_{eff}^6}\right)^2 - 2\left(\frac{r_{min}^6}{r_{eff}^6}\right) \right]`,
     formulaNote: String.raw`r_{eff}^6 = r^6 + \alpha \cdot r_{min}^6`,
     description: 'Soft-core Lennard-Jones. Remains finite at r→0, allowing exploration of near-native poses with minor clashes.',
   },
   {
-    term: 'E_{elec}',
-    weight: 'w = 0.05',
-    formula: String.raw`E_{elec} = \frac{332.0 \cdot q_1 \cdot q_2}{r^2}`,
-    formulaNote: null,
-    description: 'Coulombic electrostatics with distance-dependent dielectric (ε = r) to dampen long-range interactions.',
-  },
-  {
     term: 'E_{desolv}',
-    weight: 'w = 3.4',
+    weight: 'w = 0.06',
     formula: String.raw`E_{desolv} = -\sum_{i} ASP_i \cdot burial_i \cdot 4\pi r_i^2`,
     formulaNote: null,
     description: 'Empirical atomic solvation parameters penalize burial of polar atoms (N, O) and reward burial of hydrophobic atoms (C, S).',
@@ -87,7 +80,7 @@ export function HowItWorks() {
               Energy Function
             </h3>
             <div className="mb-6 p-4 bg-slate-900 dark:bg-slate-950 dark:border dark:border-slate-700 rounded-lg text-slate-100 overflow-x-auto">
-              <Math display>{String.raw`E_{total} = w_{vdw} E_{vdw} + w_{elec} E_{elec} + w_{desolv} E_{desolv} + w_{air} E_{air}`}</Math>
+              <Math display>{String.raw`E_{total} = w_{vdw} E_{vdw} + w_{desolv} E_{desolv} + w_{air} E_{air}`}</Math>
             </div>
             <div className="space-y-4">
               {energyTerms.map(term => (

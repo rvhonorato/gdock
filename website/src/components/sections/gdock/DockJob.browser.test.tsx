@@ -106,7 +106,7 @@ describe('DockJob (real WASM)', () => {
 
     expect(within(container).getByText('decoy 1')).toBeInTheDocument();
 
-    // Numeric cells (score, vdw, elec, desolv, air, cluster) contain finite
+    // Numeric cells (score, vdw, desolv, air, cluster) contain finite
     // numbers. The cluster column of a decoy that is not a centre shows '—'.
     const cells = Array.from(container.querySelectorAll<HTMLElement>('td.font-mono.tabular-nums'))
       .filter(c => c.textContent !== '—');

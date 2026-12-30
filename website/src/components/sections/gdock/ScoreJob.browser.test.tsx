@@ -75,13 +75,12 @@ describe('ScoreJob (real WASM)', () => {
     // Wait for the results table — WASM initialises on first call
     await within(container).findByText('VDW', {}, { timeout: 15000 });
 
-    expect(within(container).getByText('Electrostatic')).toBeInTheDocument();
     expect(within(container).getByText('Desolvation')).toBeInTheDocument();
     expect(within(container).getByText('Total (weighted)')).toBeInTheDocument();
     expect(within(container).getByText(new RegExp(`Weights: VDW×${SCORE_WEIGHTS.vdw}`))).toBeInTheDocument();
 
     const cells = valueCells(container);
-    expect(cells.length).toBe(5);
+    expect(cells.length).toBe(3);
     cells.forEach(value => expect(isFinite(value)).toBe(true));
   });
 
@@ -91,9 +90,8 @@ describe('ScoreJob (real WASM)', () => {
     await uploadBoth(user, container);
     await within(container).findByText('VDW', {}, { timeout: 15000 });
 
-    const [vdw, elec, desolv, clash, total] = valueCells(container);
-    const expected = vdw * SCORE_WEIGHTS.vdw + elec * SCORE_WEIGHTS.elec
-      + desolv * SCORE_WEIGHTS.desolv + clash * SCORE_WEIGHTS.clash;
+    const [vdw, desolv, total] = valueCells(container);
+    const expected = vdw * SCORE_WEIGHTS.vdw + desolv * SCORE_WEIGHTS.desolv;
     expect(total).toBeCloseTo(expected, 3);
   });
 

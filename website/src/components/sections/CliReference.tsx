@@ -23,10 +23,8 @@ Options:
                               Reference mmCIF complex for the DockQ metrics
   --debug                     Use DockQ as fitness (requires --reference)
   --w_vdw <WEIGHT>            VDW energy weight
-  --w_elec <WEIGHT>           Electrostatics weight
   --w_desolv <WEIGHT>         Desolvation weight
   --w_air <WEIGHT>            Restraints weight
-  --w_clash <WEIGHT>          Clash penalty weight (0 to disable)
   -h, --help                  Print help`}
         language="bash"
       />
@@ -63,7 +61,7 @@ Options:
       --restraints <PAIRS>        Residue pairs, as in run
   --reference <FILE:REC_CHAINS:LIG_CHAINS>
                               Reference mmCIF complex for the DockQ metrics
-  --w_vdw, --w_elec, --w_desolv, --w_air, --w_clash <WEIGHT>
+  --w_vdw, --w_desolv, --w_air <WEIGHT>
                               Energy weights, as in run
   -h, --help                  Print help`}
         language="bash"
