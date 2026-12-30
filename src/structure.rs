@@ -3,7 +3,7 @@ use crate::toppar;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::cif;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::Read;
 
@@ -33,8 +33,6 @@ pub struct Atom {
     // pub sigma: f64,
     pub epsilon: f64,
     pub rmin2: f64,
-    pub eps_1_4: f64,
-    pub rmin2_1_4: f64,
 }
 
 impl Default for Molecule {
@@ -70,6 +68,24 @@ impl Molecule {
     }
 
     // Function to compute the center of mass of the molecule
+    /// The atoms with no force field type, as (residue name, atom name, how
+    /// many), sorted by name. Such an atom keeps zero charge and zero vdW, so
+    /// the caller must say so. The CLI prints a warning.
+    pub fn untyped_atoms(&self) -> Vec<(String, String, usize)> {
+        let mut counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+        for atom in &self.0 {
+            if toppar::get_atom(&atom.resname, &atom.name).is_none() {
+                *counts
+                    .entry((atom.resname.as_str(), atom.name.as_str()))
+                    .or_insert(0) += 1;
+            }
+        }
+        counts
+            .into_iter()
+            .map(|((resname, name), count)| (resname.to_string(), name.to_string(), count))
+            .collect()
+    }
+
     pub fn center_of_mass(&self) -> (f64, f64, f64) {
         let num_atoms = self.0.len() as f64;
         let sum_x = self.0.iter().map(|atom| atom.x).sum::<f64>();
@@ -161,8 +177,6 @@ impl Atom {
             vdw_radius: 0.0,
             epsilon: 0.0,
             rmin2: 0.0,
-            eps_1_4: 0.0,
-            rmin2_1_4: 0.0,
         }
     }
     pub fn distance_to(&self, other: &Atom) -> f64 {
@@ -250,6 +264,7 @@ pub(crate) fn assign_parameters(atom: &mut Atom) {
         "C" => constants::CARBON_RADIUS,
         "N" => constants::NITROGEN_RADIUS,
         "O" => constants::OXYGEN_RADIUS,
+        "S" => constants::SULFUR_RADIUS,
         _ => 1.0,
     };
 
@@ -258,8 +273,6 @@ pub(crate) fn assign_parameters(atom: &mut Atom) {
     if let Some(v) = atom_type {
         atom.epsilon = toppar::get_epsilon(v).unwrap_or(0.0);
         atom.rmin2 = toppar::get_rmin2(v).unwrap_or(0.0);
-        atom.eps_1_4 = toppar::get_eps_1_4(v).unwrap_or(0.0);
-        atom.rmin2_1_4 = toppar::get_rmin2_1_4(v).unwrap_or(0.0);
         atom.charge = toppar::get_charge(v).unwrap_or(0.0);
     }
 }
@@ -368,8 +381,6 @@ mod tests {
             vdw_radius: 1.7,
             epsilon: 0.0,
             rmin2: 0.0,
-            eps_1_4: 0.0,
-            rmin2_1_4: 0.0,
         }
     }
 
@@ -629,6 +640,45 @@ mod tests {
         assert!(
             (atom.vdw_radius - constants::NITROGEN_RADIUS).abs() < 1e-6,
             "nitrogen should get the nitrogen radius"
+        );
+    }
+
+    #[test]
+    fn sulfur_gets_the_sulfur_radius() {
+        let mut atom = Atom::new();
+        atom.resname = "CYS".to_string();
+        atom.name = "SG".to_string();
+        atom.element = "S".to_string();
+
+        assign_parameters(&mut atom);
+
+        assert!((atom.vdw_radius - constants::SULFUR_RADIUS).abs() < 1e-6);
+        assert!(atom.epsilon != 0.0, "SG should get a type");
+    }
+
+    #[test]
+    fn every_atom_of_a_heavy_atom_file_gets_a_type() {
+        // 1h59_A has the two atom names that the table used to miss:
+        // ILE:CD1 and the C-terminal OXT.
+        let molecule = read_structure("data/1h59_A.cif.gz", NO_CHAINS).unwrap();
+
+        assert_eq!(molecule.untyped_atoms(), Vec::new());
+    }
+
+    #[test]
+    fn untyped_atoms_reports_unknown_hydrogen_names() {
+        // 1l2y is an NMR file, with PDB hydrogen names that the table
+        // does not use. The CLI warns about them.
+        let molecule = read_structure("data/1l2y.cif.gz", NO_CHAINS).unwrap();
+
+        let untyped = molecule.untyped_atoms();
+
+        assert!(!untyped.is_empty());
+        assert!(
+            untyped
+                .iter()
+                .any(|(resname, name, _)| resname == "PRO" && name == "HB3"),
+            "{untyped:?}"
         );
     }
 

@@ -68,65 +68,6 @@ pub fn get_rmin2(atom: &str) -> Option<f64> {
         _ => None, // for atoms not listed
     }
 }
-pub fn get_eps_1_4(atom: &str) -> Option<f64> {
-    match atom {
-        "C135" | "C136" | "C137" | "C149" | "C157" | "C158" | "C206" | "C209" | "C210" | "C214"
-        | "C223" | "C224" | "C242" | "C245" | "C246" | "C267" | "C271" | "C274" | "C283"
-        | "C284" | "C285" | "C292" | "C293" | "C295" | "C296" | "C307" | "C308" | "C505" => {
-            Some(-0.033000)
-        }
-        "C145" | "C166" | "C500" | "C501" | "C502" | "C506" | "C507" | "C508" | "C509" | "C510"
-        | "C514" => Some(-0.035000),
-        "C235" => Some(-0.052500),
-        "H140" => Some(-0.015000),
-        "H146" => Some(-0.015000),
-        "C302" => Some(-0.025000),
-        "H155" | "H168" | "H204" | "H240" | "H241" | "H270" | "H290" | "H301" | "H304" | "H310"
-        | "H504" | "H513" => Some(0.000000),
-        "N237" | "N238" | "N239" | "N287" | "N300" | "N303" | "N309" | "N503" | "N511" | "N512"
-        | "O154" | "O167" | "O268" => Some(-0.085000),
-        "O236" | "O269" | "O272" => Some(-0.105000),
-        "S200" => Some(-0.212500),
-        "S202" | "S203" => Some(-0.177500),
-        "OT" => Some(-0.152100),
-        "HT" => Some(-0.046000),
-        "SOD" => Some(-0.000500),
-        "CLA" => Some(-0.710000),
-        _ => None, // for atoms not listed
-    }
-}
-
-pub fn get_rmin2_1_4(atom: &str) -> Option<f64> {
-    match atom {
-        "C135" | "C136" | "C137" | "C149" | "C157" | "C158" | "C206" | "C209" | "C210" | "C214"
-        | "C223" | "C224" | "C242" | "C245" | "C246" | "C267" | "C271" | "C274" | "C283"
-        | "C284" | "C285" | "C292" | "C293" | "C295" | "C296" | "C307" | "C308" | "C505" => {
-            Some(1.9643086)
-        }
-        "C145" | "C166" | "C500" | "C501" | "C502" | "C506" | "C507" | "C508" | "C509" | "C510"
-        | "C514" => Some(1.9923701),
-        "C235" => Some(2.1046163),
-        "H140" => Some(1.4030776),
-        "H146" => Some(1.3581791),
-        "C302" => Some(1.2627698),
-        "H155" | "H168" | "H204" | "H240" | "H241" | "H270" | "H290" | "H301" | "H304" | "H310"
-        | "H504" | "H513" => Some(0.0000000),
-        "N237" | "N238" | "N239" | "N287" | "N300" | "N303" | "N309" | "N503" | "N511" | "N512" => {
-            Some(1.8240008)
-        }
-        "O154" => Some(1.7510408),
-        "O167" => Some(1.7229792),
-        "O268" => Some(1.6836931),
-        "O236" | "O269" | "O272" => Some(1.6612438),
-        "S200" => Some(2.0204317),
-        "S202" | "S203" => Some(2.0204317),
-        "OT" => Some(1.768200),
-        "HT" => Some(0.224500),
-        "SOD" => Some(2.9969737),
-        "CLA" => Some(2.2561487),
-        _ => None, // for atoms not listed
-    }
-}
 
 // fn get_mass(atom: &str) -> Option<f64> {
 //     match atom {
@@ -150,6 +91,11 @@ pub fn get_rmin2_1_4(atom: &str) -> Option<f64> {
 // }
 
 pub fn get_atom(residue_name: &str, atom_name: &str) -> Option<&'static str> {
+    // OXT is the second oxygen of the C-terminal carboxyl, and no residue
+    // entry lists it. Give it the carboxylate type that ASP and GLU use.
+    if atom_name == "OXT" {
+        return Some("O272");
+    }
     match residue_name {
         "ALA" => match atom_name {
             "N" => Some("N238"),
@@ -360,7 +306,7 @@ pub fn get_atom(residue_name: &str, atom_name: &str) -> Option<&'static str> {
             "CG1" => Some("C136"),
             "HG11" => Some("H140"),
             "HG12" => Some("H140"),
-            "CD" => Some("C135"),
+            "CD" | "CD1" => Some("C135"),
             "HD1" => Some("H140"),
             "HD2" => Some("H140"),
             "HD3" => Some("H140"),
@@ -707,52 +653,25 @@ mod tests {
     }
 
     #[test]
-    fn test_get_eps_1_4_carbon() {
-        let eps = get_eps_1_4("C135");
-        assert!(eps.is_some());
-        assert!((eps.unwrap() - (-0.033000)).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_get_eps_1_4_sulfur() {
-        let eps = get_eps_1_4("S200");
-        assert!(eps.is_some());
-        assert!((eps.unwrap() - (-0.212500)).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_get_eps_1_4_unknown() {
-        let eps = get_eps_1_4("NOTFOUND");
-        assert!(eps.is_none());
-    }
-
-    #[test]
-    fn test_get_rmin2_1_4_oxygen() {
-        let rmin2 = get_rmin2_1_4("O154");
-        assert!(rmin2.is_some());
-        assert!((rmin2.unwrap() - 1.7510408).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_get_rmin2_1_4_chloride() {
-        let rmin2 = get_rmin2_1_4("CLA");
-        assert!(rmin2.is_some());
-        assert!((rmin2.unwrap() - 2.2561487).abs() < 1e-6);
-    }
-
-    #[test]
-    fn test_get_rmin2_1_4_unknown() {
-        let rmin2 = get_rmin2_1_4("XYZ");
-        assert!(rmin2.is_none());
-    }
-
-    #[test]
     fn test_get_atom_alanine() {
         assert_eq!(get_atom("ALA", "N"), Some("N238"));
         assert_eq!(get_atom("ALA", "CA"), Some("C224"));
         assert_eq!(get_atom("ALA", "CB"), Some("C135"));
         assert_eq!(get_atom("ALA", "C"), Some("C235"));
         assert_eq!(get_atom("ALA", "O"), Some("O236"));
+    }
+
+    #[test]
+    fn test_get_atom_isoleucine_cd1() {
+        // The PDB names this atom CD1. CD is the name of the topology.
+        assert_eq!(get_atom("ILE", "CD1"), Some("C135"));
+        assert_eq!(get_atom("ILE", "CD"), Some("C135"));
+    }
+
+    #[test]
+    fn test_get_atom_terminal_oxygen() {
+        assert_eq!(get_atom("ALA", "OXT"), Some("O272"));
+        assert_eq!(get_atom("LEU", "OXT"), Some("O272"));
     }
 
     #[test]
@@ -857,12 +776,10 @@ mod tests {
 
     #[test]
     fn test_parameters_consistency() {
-        // Test that C135 has all four parameters
+        // Test that C135 has both parameters
         let test_atom = "C135";
         assert!(get_epsilon(test_atom).is_some());
         assert!(get_rmin2(test_atom).is_some());
-        assert!(get_eps_1_4(test_atom).is_some());
-        assert!(get_rmin2_1_4(test_atom).is_some());
     }
 
     #[test]

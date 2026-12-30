@@ -80,8 +80,6 @@ mod tests {
             vdw_radius: 1.7,
             epsilon: 0.0,
             rmin2: 0.0,
-            eps_1_4: 0.0,
-            rmin2_1_4: 0.0,
         }
     }
 

@@ -282,8 +282,6 @@ mod tests {
             vdw_radius: 1.7,
             epsilon: -0.1,
             rmin2: 2.0,
-            eps_1_4: -0.1,
-            rmin2_1_4: 1.9,
         }
     }
 
@@ -479,8 +477,6 @@ mod tests {
             vdw_radius: 1.7,
             epsilon: -0.1,
             rmin2: 2.0,
-            eps_1_4: -0.1,
-            rmin2_1_4: 1.9,
         }
     }
 

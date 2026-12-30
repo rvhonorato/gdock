@@ -35,7 +35,31 @@ pub(crate) fn out_dir(output_dir: Option<&str>) -> PathBuf {
 
 /// Read the chains of a structure file. Stop the program on an error.
 pub(crate) fn read_or_exit(input: &Input) -> Molecule {
-    or_exit(read_structure(&input.path, &input.chains))
+    let molecule = or_exit(read_structure(&input.path, &input.chains));
+    warn_untyped(&input.path, &molecule);
+    molecule
+}
+
+/// Tell the user which atoms the force field does not cover. They keep zero
+/// charge and zero vdW, so their energy is wrong. A warning is enough: an
+/// unknown atom is usually a hydrogen with a name the table does not use.
+fn warn_untyped(path: &str, molecule: &Molecule) {
+    let untyped = molecule.untyped_atoms();
+    if untyped.is_empty() {
+        return;
+    }
+    let total: usize = untyped.iter().map(|(_, _, count)| count).sum();
+    let shown: Vec<String> = untyped
+        .iter()
+        .take(5)
+        .map(|(resname, name, count)| format!("{resname}:{name} x{count}"))
+        .collect();
+    let more = if untyped.len() > 5 { ", ..." } else { "" };
+    eprintln!(
+        "Warning: {path}: {total} atoms have no force field type, and keep \
+         zero charge and zero vdW: {}{more}",
+        shown.join(", ")
+    );
 }
 
 /// Every input of a command, the two partners of the reference included.
