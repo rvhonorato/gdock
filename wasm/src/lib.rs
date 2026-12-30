@@ -61,43 +61,30 @@ pub fn list_residues(cif: &str, chains: Option<Vec<String>>) -> Result<Vec<i32>,
 #[wasm_bindgen]
 pub struct ScoreResult {
     pub vdw: f64,
-    pub elec: f64,
     pub desolv: f64,
-    pub clash: f64,
     pub total: f64,
 }
 
 /// Score a receptor-ligand complex. Give the chains if the text has more
-/// than one. `w_clash` defaults to the CLI default.
+/// than one.
 #[wasm_bindgen]
-#[allow(clippy::too_many_arguments)]
 pub fn score_structures(
     receptor_cif: &str,
     ligand_cif: &str,
     receptor_chains: Option<Vec<String>>,
     ligand_chains: Option<Vec<String>>,
     w_vdw: f64,
-    w_elec: f64,
     w_desolv: f64,
-    w_clash: Option<f64>,
 ) -> Result<ScoreResult, JsValue> {
     let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
     let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
 
-    let weights = EnergyWeights::new(
-        w_vdw,
-        w_elec,
-        w_desolv,
-        constants::DEFAULT_W_AIR,
-        w_clash.unwrap_or(constants::DEFAULT_W_CLASH),
-    );
+    let weights = EnergyWeights::new(w_vdw, w_desolv, constants::DEFAULT_W_AIR);
     let s = api::score(&receptor, &ligand, &weights);
 
     Ok(ScoreResult {
         vdw: s.vdw,
-        elec: s.elec,
         desolv: s.desolv,
-        clash: s.clash,
         total: s.total,
     })
 }
@@ -115,10 +102,8 @@ struct ModelResult {
     individual: usize,
     score: f64,
     vdw: f64,
-    elec: f64,
     desolv: f64,
     air: f64,
-    clash: f64,
     ligand_cif: String,
     cif: String,
 }
@@ -135,10 +120,8 @@ impl ModelResult {
             individual: e.individual,
             score: e.fitness,
             vdw: e.vdw,
-            elec: e.elec,
             desolv: e.desolv,
             air: e.air,
-            clash: e.clash,
             ligand_cif: decoy.ligand.to_cif_string(),
             cif: combine_molecules(receptor, &decoy.ligand).to_cif_string(),
         }
@@ -174,10 +157,8 @@ pub fn run_docking(
     seed: Option<u64>,
     population_size: Option<u32>,
     w_vdw: Option<f64>,
-    w_elec: Option<f64>,
     w_desolv: Option<f64>,
     w_air: Option<f64>,
-    w_clash: Option<f64>,
 ) -> Result<JsValue, JsValue> {
     let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
     let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
@@ -197,10 +178,8 @@ pub fn run_docking(
         seed: seed.unwrap_or(defaults.seed),
         weights: EnergyWeights::new(
             w_vdw.unwrap_or(defaults.weights.vdw),
-            w_elec.unwrap_or(defaults.weights.elec),
             w_desolv.unwrap_or(defaults.weights.desolv),
             w_air.unwrap_or(defaults.weights.air),
-            w_clash.unwrap_or(defaults.weights.clash),
         ),
     };
 
@@ -399,8 +378,6 @@ mod tests {
                 None,
                 None,
                 None,
-                None,
-                None,
             )
             .unwrap(),
         )
@@ -429,36 +406,15 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn score_total_is_the_weighted_sum() {
-        let s = score_structures(
-            complex(),
-            complex(),
-            chain("A"),
-            chain("B"),
-            0.4,
-            0.05,
-            3.4,
-            None,
-        )
-        .unwrap();
-        let expected =
-            0.4 * s.vdw + 0.05 * s.elec + 3.4 * s.desolv + constants::DEFAULT_W_CLASH * s.clash;
+        let s = score_structures(complex(), complex(), chain("A"), chain("B"), 0.4, 3.4).unwrap();
+        let expected = 0.4 * s.vdw + 3.4 * s.desolv;
         assert!(s.total.is_finite());
         assert!((s.total - expected).abs() < 1e-9);
     }
 
     #[wasm_bindgen_test]
     fn score_rejects_text_without_atoms() {
-        assert!(score_structures(
-            "data_x\n",
-            complex(),
-            None,
-            chain("B"),
-            0.4,
-            0.05,
-            3.4,
-            None
-        )
-        .is_err());
+        assert!(score_structures("data_x\n", complex(), None, chain("B"), 0.4, 3.4).is_err());
     }
 
     #[wasm_bindgen_test]
@@ -507,7 +463,6 @@ mod tests {
         assert_eq!(models.len(), 3);
         assert_eq!(models[0]["model"], 1);
         assert_eq!(models[0]["scoreRank"], 1);
-        assert!(models[0]["clash"].is_number());
         // The rank criterion gives no cluster.
         assert!(models.iter().all(|m| m["clusterRank"].is_null()));
         // The viewer needs the ligand alone and the whole complex.
@@ -556,8 +511,6 @@ mod tests {
             None,
             None,
             None,
-            None,
-            None,
         );
         assert!(err.is_err());
     }
@@ -575,10 +528,8 @@ mod tests {
                 Some(1),
                 Some(20),
                 Some(1.0),
-                Some(0.5),
                 Some(2.0),
                 Some(0.1),
-                Some(3.0),
             )
             .unwrap(),
         );
@@ -598,11 +549,7 @@ mod tests {
         );
         let p = &out["models"][0];
         let term = |name: &str| p[name].as_f64().unwrap();
-        let expected = term("vdw")
-            + 0.5 * term("elec")
-            + 2.0 * term("desolv")
-            + 0.1 * term("air")
-            + 3.0 * term("clash");
+        let expected = term("vdw") + 2.0 * term("desolv") + 0.1 * term("air");
         // The run file writes each score with 4 decimals, and `select` reads
         // them back, so the sum of the rounded terms is not the rounded score.
         assert!((term("score") - expected).abs() < 1e-3);

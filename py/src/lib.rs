@@ -45,15 +45,13 @@ fn to_py<T: Serialize>(py: Python<'_>, value: &T) -> PyResult<Py<PyAny>> {
 ///     ligand_chains: chains of the ligand, as a list; needed if the text has
 ///                    more than one chain
 ///     w_vdw: Weight for van der Waals energy (default: 1.0)
-///     w_elec: Weight for electrostatic energy (default: 0.0)
 ///     w_desolv: Weight for desolvation energy (default: 0.025)
-///     w_clash: Weight for the clash count (default: 0.107)
 ///
 /// Returns:
-///     dict with keys: vdw, elec, desolv, clash, total
+///     dict with keys: vdw, desolv, total
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_clash=constants::DEFAULT_W_CLASH))]
+#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, w_vdw=constants::DEFAULT_W_VDW, w_desolv=constants::DEFAULT_W_DESOLV))]
 fn score(
     py: Python<'_>,
     receptor_cif: &str,
@@ -61,21 +59,17 @@ fn score(
     receptor_chains: Option<Vec<String>>,
     ligand_chains: Option<Vec<String>>,
     w_vdw: f64,
-    w_elec: f64,
     w_desolv: f64,
-    w_clash: f64,
 ) -> PyResult<Py<PyDict>> {
     let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
     let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
 
-    let weights = EnergyWeights::new(w_vdw, w_elec, w_desolv, constants::DEFAULT_W_AIR, w_clash);
+    let weights = EnergyWeights::new(w_vdw, w_desolv, constants::DEFAULT_W_AIR);
     let s = api::score(&receptor, &ligand, &weights);
 
     let dict = PyDict::new(py);
     dict.set_item("vdw", s.vdw)?;
-    dict.set_item("elec", s.elec)?;
     dict.set_item("desolv", s.desolv)?;
-    dict.set_item("clash", s.clash)?;
     dict.set_item("total", s.total)?;
     Ok(dict.into())
 }
@@ -92,10 +86,8 @@ struct Model {
     individual: usize,
     score: f64,
     vdw: f64,
-    elec: f64,
     desolv: f64,
     air: f64,
-    clash: f64,
     cif: String,
 }
 
@@ -111,10 +103,8 @@ impl Model {
             individual: e.individual,
             score: e.fitness,
             vdw: e.vdw,
-            elec: e.elec,
             desolv: e.desolv,
             air: e.air,
-            clash: e.clash,
             cif: combine_molecules(receptor, &decoy.ligand).to_cif_string(),
         }
     }
@@ -149,10 +139,8 @@ struct RunResult {
 ///     ncores: Number of CPU threads for parallel fitness evaluation (default: all available)
 ///     seed: Random seed for reproducibility (default: 42)
 ///     w_vdw: Weight for van der Waals energy (default: 1.0)
-///     w_elec: Weight for electrostatic energy (default: 0.0)
 ///     w_desolv: Weight for desolvation energy (default: 0.025)
 ///     w_air: Weight for the restraint (AIR) energy (default: 1.0)
-///     w_clash: Weight for the clash-count penalty (default: 0.107)
 ///
 /// Returns:
 ///     dict with keys:
@@ -165,7 +153,7 @@ struct RunResult {
 ///     no new run and no input file.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, restraints=None, max_generations=None, population_size=None, ncores=None, seed=None, w_vdw=constants::DEFAULT_W_VDW, w_elec=constants::DEFAULT_W_ELEC, w_desolv=constants::DEFAULT_W_DESOLV, w_air=constants::DEFAULT_W_AIR, w_clash=constants::DEFAULT_W_CLASH))]
+#[pyo3(signature = (receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, restraints=None, max_generations=None, population_size=None, ncores=None, seed=None, w_vdw=constants::DEFAULT_W_VDW, w_desolv=constants::DEFAULT_W_DESOLV, w_air=constants::DEFAULT_W_AIR))]
 fn run(
     py: Python<'_>,
     receptor_cif: &str,
@@ -178,10 +166,8 @@ fn run(
     ncores: Option<usize>,
     seed: Option<u64>,
     w_vdw: f64,
-    w_elec: f64,
     w_desolv: f64,
     w_air: f64,
-    w_clash: f64,
 ) -> PyResult<Py<PyDict>> {
     let receptor = read(receptor_cif, &receptor_chains, "receptor")?;
     let ligand = read(ligand_cif, &ligand_chains, "ligand")?;
@@ -210,7 +196,7 @@ fn run(
         max_generations: max_generations.unwrap_or(defaults.max_generations),
         population_size: population_size.unwrap_or(defaults.population_size),
         seed: seed.unwrap_or(defaults.seed),
-        weights: EnergyWeights::new(w_vdw, w_elec, w_desolv, w_air, w_clash),
+        weights: EnergyWeights::new(w_vdw, w_desolv, w_air),
     };
 
     // 0 tells rayon to use all available logical CPUs (its default behaviour).
@@ -262,7 +248,7 @@ struct SelectResult {
 ///                or "cluster" for the centre of each FCC cluster
 ///     top: how many models to give (default: the value in the run file)
 ///     ordered_by: the term that "rank" sorts by, lower is better; one of
-///                 score, vdw, elec, desolv, air, clash (default: score)
+///                 score, vdw, desolv, air (default: score)
 ///     fcc_cutoff: least fraction of common contacts of two cluster members
 ///                 (default: the value in the run file)
 ///     contact_distance: distance in Å that makes two residues a contact
@@ -527,8 +513,6 @@ ATOM 4 C CA ALA B 2 13.800 0.000 0.000
                 chains("B"),
                 0.4,
                 0.05,
-                3.4,
-                1.0,
             )
             .unwrap();
             let dict = result.bind(py);
@@ -553,10 +537,8 @@ ATOM 4 C CA ALA B 2 13.800 0.000 0.000
             None,
             Some(1),
             constants::DEFAULT_W_VDW,
-            constants::DEFAULT_W_ELEC,
             constants::DEFAULT_W_DESOLV,
             constants::DEFAULT_W_AIR,
-            constants::DEFAULT_W_CLASH,
         )
         .unwrap()
     }

@@ -8,16 +8,14 @@ def score(
     receptor_chains: Optional[list[str]] = None,
     ligand_chains: Optional[list[str]] = None,
     w_vdw: float = 1.0,
-    w_elec: float = 0.0,
-    w_desolv: float = 0.025,
-    w_clash: float = 0.107,
+    w_desolv: float = 0.06,
 ) -> dict[str, float]:
     """Score a receptor-ligand complex.
 
     The inputs are mmCIF text. Give the chains if the text has more than one.
 
     Returns:
-        dict with keys: vdw, elec, desolv, clash, total
+        dict with keys: vdw, desolv, total
     """
 
 def dock(
@@ -31,10 +29,8 @@ def dock(
     ncores: Optional[int] = None,
     seed: Optional[int] = None,
     w_vdw: float = 1.0,
-    w_elec: float = 0.0,
-    w_desolv: float = 0.025,
+    w_desolv: float = 0.06,
     w_air: float = 1.0,
-    w_clash: float = 0.107,
 ) -> dict:
     """Run the genetic algorithm docking pipeline.
 
@@ -52,7 +48,7 @@ def dock(
         population_size: Number of individuals in the GA population (default: 150)
         ncores: Number of CPU threads (default: all available)
         seed: Random seed for reproducibility (default: 42)
-        w_vdw, w_elec, w_desolv, w_air, w_clash: Weights of the energy terms
+        w_vdw, w_desolv, w_air: Weights of the energy terms
                   in the score. The defaults are the CLI defaults.
 
     Returns:
@@ -66,7 +62,7 @@ def dock(
         Each model has model (its model number in `output`), scoreRank,
         clusterRank and clusterSize (None if it is not a cluster centre),
         generation and individual (its row in `_gdock_individual`), score,
-        vdw, elec, desolv, air, clash, and cif (the mmCIF text of the
+        vdw, desolv, air, and cif (the mmCIF text of the
         receptor and the docked ligand).
     """
 
