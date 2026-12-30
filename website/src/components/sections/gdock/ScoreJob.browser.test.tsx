@@ -3,6 +3,7 @@ import { render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { ScoreJob } from './ScoreJob';
+import { SCORE_WEIGHTS } from '../../../hooks/useGdockWasm';
 import complexRaw from 'virtual:complex-cif';
 
 function makeCifFile(name: string, content: string): File {
@@ -77,21 +78,23 @@ describe('ScoreJob (real WASM)', () => {
     expect(within(container).getByText('Electrostatic')).toBeInTheDocument();
     expect(within(container).getByText('Desolvation')).toBeInTheDocument();
     expect(within(container).getByText('Total (weighted)')).toBeInTheDocument();
-    expect(within(container).getByText(/Weights: VDW×0\.4/)).toBeInTheDocument();
+    expect(within(container).getByText(new RegExp(`Weights: VDW×${SCORE_WEIGHTS.vdw}`))).toBeInTheDocument();
 
     const cells = valueCells(container);
     expect(cells.length).toBe(5);
     cells.forEach(value => expect(isFinite(value)).toBe(true));
   });
 
-  it('total equals the weighted sum VDW×0.4 + Elec×0.05 + Desolv×3.4 + Clash×1', async () => {
+  it('total equals the weighted sum of the terms', async () => {
     const user = userEvent.setup();
     const { container } = render(<ScoreJob />);
     await uploadBoth(user, container);
     await within(container).findByText('VDW', {}, { timeout: 15000 });
 
     const [vdw, elec, desolv, clash, total] = valueCells(container);
-    expect(total).toBeCloseTo(vdw * 0.4 + elec * 0.05 + desolv * 3.4 + clash, 3);
+    const expected = vdw * SCORE_WEIGHTS.vdw + elec * SCORE_WEIGHTS.elec
+      + desolv * SCORE_WEIGHTS.desolv + clash * SCORE_WEIGHTS.clash;
+    expect(total).toBeCloseTo(expected, 3);
   });
 
   it('re-scores when the chosen chain changes', async () => {

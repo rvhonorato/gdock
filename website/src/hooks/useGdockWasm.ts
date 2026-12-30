@@ -96,16 +96,20 @@ export interface ScoreOutput {
   total: number;
 }
 
+/** The default weights of the score, as `src/constants.rs` sets them. */
+export const SCORE_WEIGHTS = { vdw: 1.0, elec: 0.0, desolv: 0.025, clash: 0.107 };
+
 export async function scoreStructures(
   receptor: Structure,
   ligand: Structure,
-  wVdw = 0.4,
-  wElec = 0.05,
-  wDesolv = 3.4,
+  wVdw = SCORE_WEIGHTS.vdw,
+  wElec = SCORE_WEIGHTS.elec,
+  wDesolv = SCORE_WEIGHTS.desolv,
+  wClash = SCORE_WEIGHTS.clash,
 ): Promise<ScoreOutput> {
   await ensureInit();
   const result: ScoreResult = score_structures(
-    receptor.text, ligand.text, chainList(receptor), chainList(ligand), wVdw, wElec, wDesolv,
+    receptor.text, ligand.text, chainList(receptor), chainList(ligand), wVdw, wElec, wDesolv, wClash,
   );
   return {
     vdw: result.vdw,
