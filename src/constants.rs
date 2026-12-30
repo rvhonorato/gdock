@@ -85,13 +85,10 @@ pub const ELEC_CUTOFF: f64 = 15.0; // Angstroms
 pub const ELEC_MIN_DISTANCE: f64 = 1.0; // Angstroms - avoid singularities
 pub const AIR_FORCE_CONSTANT: f64 = 10.0; // kcal/mol per Å²
 
-// VdW radii
-// `https://en.wikipedia.org/wiki/Van_der_Waals_radius`
-pub const HYDROGEN_RADIUS: f64 = 1.2;
-pub const CARBON_RADIUS: f64 = 1.7;
-pub const NITROGEN_RADIUS: f64 = 1.55;
-pub const OXYGEN_RADIUS: f64 = 1.52;
-pub const SULFUR_RADIUS: f64 = 1.8;
+// The contact radius of an atom is sigma/2, where the vdW potential crosses
+// zero. The force field table holds Rmin/2, which is 2^(1/6) larger, so the
+// factor below is 2^(-1/6) to the precision of an f64.
+pub const VDW_RADIUS_FROM_RMIN2: f64 = 0.890_898_718_140_339_3;
 
 #[cfg(test)]
 mod tests {

@@ -29,8 +29,6 @@ pub struct Atom {
     pub tempfactor: f32,
     pub element: String,
     pub charge: f64,
-    pub vdw_radius: f64,
-    // pub sigma: f64,
     pub epsilon: f64,
     pub rmin2: f64,
 }
@@ -174,11 +172,16 @@ impl Atom {
             tempfactor: 0.0,
             element: String::new(),
             charge: 0.0,
-            vdw_radius: 0.0,
             epsilon: 0.0,
             rmin2: 0.0,
         }
     }
+    /// The contact radius, in Angstrom. The clash count and the desolvation
+    /// area use it. An atom with no force field type has no size.
+    pub fn vdw_radius(&self) -> f64 {
+        self.rmin2 * constants::VDW_RADIUS_FROM_RMIN2
+    }
+
     pub fn distance_to(&self, other: &Atom) -> f64 {
         let dx = self.x - other.x;
         let dy = self.y - other.y;
@@ -256,18 +259,9 @@ pub(crate) fn element_from_name(name: &str) -> String {
     name.chars().next().unwrap_or(' ').to_string()
 }
 
-/// Set the VDW radius and the force field parameters of an atom. The caller
-/// must fill `element`, `resname` and `name` first.
+/// Set the force field parameters of an atom. The caller must fill `resname`
+/// and `name` first.
 pub(crate) fn assign_parameters(atom: &mut Atom) {
-    atom.vdw_radius = match atom.element.trim() {
-        "H" => constants::HYDROGEN_RADIUS,
-        "C" => constants::CARBON_RADIUS,
-        "N" => constants::NITROGEN_RADIUS,
-        "O" => constants::OXYGEN_RADIUS,
-        "S" => constants::SULFUR_RADIUS,
-        _ => 1.0,
-    };
-
     let atom_type = toppar::get_atom(atom.resname.as_str(), atom.name.as_str());
 
     if let Some(v) = atom_type {
@@ -378,7 +372,6 @@ mod tests {
             tempfactor: 0.0,
             element: "C".to_string(),
             charge: 0.0,
-            vdw_radius: 1.7,
             epsilon: 0.0,
             rmin2: 0.0,
         }
@@ -638,22 +631,39 @@ mod tests {
         // The force field parameters come from the topology, not the file.
         assert!(atom.epsilon != 0.0, "epsilon should be set from toppar");
         assert!(
-            (atom.vdw_radius - constants::NITROGEN_RADIUS).abs() < 1e-6,
-            "nitrogen should get the nitrogen radius"
+            (atom.vdw_radius() - atom.rmin2 * constants::VDW_RADIUS_FROM_RMIN2).abs() < 1e-9,
+            "the radius comes from the force field type"
         );
     }
 
     #[test]
-    fn sulfur_gets_the_sulfur_radius() {
+    fn an_atom_with_no_type_has_no_size() {
+        // It also has no charge and no well depth, and read_or_exit warns.
         let mut atom = Atom::new();
-        atom.resname = "CYS".to_string();
-        atom.name = "SG".to_string();
-        atom.element = "S".to_string();
+        atom.resname = "HOH".to_string();
+        atom.name = "O".to_string();
 
         assign_parameters(&mut atom);
 
-        assert!((atom.vdw_radius - constants::SULFUR_RADIUS).abs() < 1e-6);
-        assert!(atom.epsilon != 0.0, "SG should get a type");
+        assert_eq!(atom.vdw_radius(), 0.0);
+    }
+
+    #[test]
+    fn a_united_carbon_is_larger_than_a_bare_one() {
+        // This is the point of a united-atom set: a CH3 holds three hydrogens,
+        // so it takes more room than the carbon of the peptide bond.
+        let radius = |resname: &str, name: &str| {
+            let mut atom = Atom::new();
+            atom.resname = resname.to_string();
+            atom.name = name.to_string();
+            assign_parameters(&mut atom);
+            assert!(atom.epsilon != 0.0, "{resname}:{name} should get a type");
+            atom.vdw_radius()
+        };
+
+        assert!(radius("ALA", "CB") > radius("ALA", "C"));
+        // Sulfur has its own size, and no element table gives it.
+        assert!((radius("CYS", "SG") - 1.7745).abs() < 1e-3);
     }
 
     #[test]

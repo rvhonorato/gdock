@@ -23,7 +23,7 @@ pub fn count_clashes(
             total += 1;
 
             let dist = structure::distance(atom1, atom2);
-            let vdw_dist = atom1.vdw_radius + atom2.vdw_radius;
+            let vdw_dist = atom1.vdw_radius() + atom2.vdw_radius();
             if dist < vdw_dist {
                 clashes += 1;
             }
@@ -154,7 +154,8 @@ pub fn desolv_energy(receptor: &structure::Molecule, ligand: &structure::Molecul
 
         // Desolvation = ASP * burial * surface_area
         // Surface area of sphere = 4πr²
-        energy -= asp1 * burial * atom1.vdw_radius * atom1.vdw_radius * 4.0 * std::f64::consts::PI;
+        let radius1 = atom1.vdw_radius();
+        energy -= asp1 * burial * radius1 * radius1 * 4.0 * std::f64::consts::PI;
     }
 
     // Calculate desolvation for ligand atoms buried by receptor
@@ -173,7 +174,8 @@ pub fn desolv_energy(receptor: &structure::Molecule, ligand: &structure::Molecul
         }
 
         let burial = (burial_count as f64 / 10.0).min(1.0);
-        energy -= asp2 * burial * atom2.vdw_radius * atom2.vdw_radius * 4.0 * std::f64::consts::PI;
+        let radius2 = atom2.vdw_radius();
+        energy -= asp2 * burial * radius2 * radius2 * 4.0 * std::f64::consts::PI;
     }
 
     energy
@@ -279,7 +281,6 @@ mod tests {
             tempfactor: 0.0,
             element: element.to_string(),
             charge,
-            vdw_radius: 1.7,
             epsilon: -0.1,
             rmin2: 2.0,
         }
@@ -474,7 +475,6 @@ mod tests {
             tempfactor: 0.0,
             element: "C".to_string(),
             charge: 0.0,
-            vdw_radius: 1.7,
             epsilon: -0.1,
             rmin2: 2.0,
         }
