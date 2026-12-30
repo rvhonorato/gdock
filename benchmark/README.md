@@ -21,7 +21,7 @@ lookup, the logging) and `cli.py` (the subcommands).
 | `cargo` | `build`, which compiles the binaries |
 | [`gemmi`](https://pypi.org/project/gemmi/) | the PDB to mmCIF conversion of both prepare steps |
 | [`duckdb`](https://duckdb.org) (the CLI) | the benchmark extract step, with the `mmcif` community extension |
-| [`numpy`](https://pypi.org/project/numpy/) | the grid search and the clash analysis |
+| [`numpy`](https://pypi.org/project/numpy/) | the grid search |
 
 A step imports its module only when it runs, so a missing package stops that
 step alone.
@@ -69,8 +69,7 @@ export GDOCK_VERSION=v3.0.0-rc.2
 | `prepare` | download the dockground set and convert it to mmCIF | `decoys/<complex>/` |
 | `score` | `gdock score` on every decoy, all the weights at 1 | `raw_energies.tsv` |
 | `grid` | search the weights that rank the near-native decoy first | `grid_search_results.tsv`, `optimized_weights.json` |
-| `clash` | show what the weights do to the clashes of the best decoy | the terminal |
-| `all` | `prepare`, `score`, `grid`, `clash` | all of the above |
+| `all` | `prepare`, `score`, `grid` | all of the above |
 
 Only `prepare` needs no `GDOCK_VERSION`. The calibration uses one binary,
 because it writes one set of weights.
@@ -90,15 +89,20 @@ CPUs of the machine less two, or the value of `SLURM_CPUS_PER_TASK` if it is set
 
 ## What the grid search does
 
-`score` writes the four terms (`vdw`, `elec`, `desolv`, `clash`) of every decoy
-with all the weights at 1. `grid` then weighs those terms again on its own grid
-of weight sets, as one matrix product for each complex, and counts how often
-the near-native decoy comes in the top 1, 5, 10, 20 and 50. The order of the
-results copies the old R script: the mean rank first, then the top rates.
+`score` writes the two terms (`vdw`, `desolv`) of every decoy with both weights
+at 1. `grid` then weighs them again on its own grid of weight sets, as one
+matrix product for each complex, and counts
+how often the near-native decoy comes in the top 1, 5, 10, 20 and 50. The table
+is sorted by the top 1, because that is the cut that carries the information:
+on 100 decoys chance gives a top 1 of 1% and a top 50 of 50%. The wider cuts
+break a tie, and the mean rank is the last one.
 
-`clash` reads that table and shows the trade that the rates hide. A weight set
-can rank the near-native decoy well and still put a decoy full of clashes at
-the top of the list.
+The grid holds `w_vdw` at 1, because only the ratios of the weights change a
+ranking, so the search has one free value: `w_desolv`, from -0.5 to 0.5. The
+range covers both signs on purpose, so the table shows the rate falling on each
+side of the peak, and the sign of the term comes from the data. The score holds no
+electrostatic term and no clash count, so neither is calibrated; `src/fitness.rs`
+holds the note that says why.
 
 ## The data
 
