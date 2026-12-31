@@ -45,7 +45,7 @@ fn to_py<T: Serialize>(py: Python<'_>, value: &T) -> PyResult<Py<PyAny>> {
 ///     ligand_chains: chains of the ligand, as a list; needed if the text has
 ///                    more than one chain
 ///     w_vdw: Weight for van der Waals energy (default: 1.0)
-///     w_desolv: Weight for desolvation energy (default: 0.025)
+///     w_desolv: Weight for desolvation energy (default: 0.06)
 ///
 /// Returns:
 ///     dict with keys: vdw, desolv, total
@@ -139,7 +139,7 @@ struct RunResult {
 ///     ncores: Number of CPU threads for parallel fitness evaluation (default: all available)
 ///     seed: Random seed for reproducibility (default: 42)
 ///     w_vdw: Weight for van der Waals energy (default: 1.0)
-///     w_desolv: Weight for desolvation energy (default: 0.025)
+///     w_desolv: Weight for desolvation energy (default: 0.06)
 ///     w_air: Weight for the restraint (AIR) energy (default: 1.0)
 ///
 /// Returns:
@@ -236,14 +236,14 @@ struct SelectResult {
     output: String,
 }
 
-/// Pick the output models from the run file text that `dock` returns.
+/// Pick the output models from the run file text that `run` returns.
 ///
 /// This is the `gdock select` command. The run file holds every individual
 /// of every generation and the two input models, so a selection needs no
 /// new run: call it again with other criteria to get other models.
 ///
 /// Args:
-///     run_cif: the run file text, the `output` value of `dock`
+///     run_cif: the run file text, the `output` value of `run`
 ///     criterion: "rank" for the best unique decoys by one term (default),
 ///                or "cluster" for the centre of each FCC cluster
 ///     top: how many models to give (default: the value in the run file)
@@ -261,7 +261,7 @@ struct SelectResult {
 ///
 /// Returns:
 ///     dict with keys:
-///         - models: the output decoys, best first, as `dock` gives them
+///         - models: the output decoys, best first
 ///         - output: the `models.cif` text, as the CLI `select` writes it
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
@@ -348,7 +348,7 @@ fn select(
 ///
 /// Returns:
 ///     list of (receptor_residue, ligand_residue) pairs, each residue in the
-///     `A.3` form, valid input for `dock`
+///     `A.3` form, valid input for `run`
 #[pyfunction]
 #[pyo3(signature = (receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None, cutoff=5.0, mode="ambig"))]
 fn generate_restraints(
