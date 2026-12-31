@@ -6,7 +6,8 @@ const algorithmDetails = [
   { label: 'Selection', value: 'Tournament' },
   { label: 'Crossover', value: 'Uniform' },
   { label: 'Mutation', value: 'Creep mutation' },
-  { label: 'Early stopping', value: '10 generations without improvement' },
+  { label: 'Generations', value: 'Up to 250' },
+  { label: 'Early stopping', value: '50 generations without improvement' },
 ]
 
 const energyTerms = [
@@ -15,21 +16,21 @@ const energyTerms = [
     weight: 'w = 1.0',
     formula: String.raw`E_{vdw} = \varepsilon_{ij} \left[ \left(\frac{r_{min}^6}{r_{eff}^6}\right)^2 - 2\left(\frac{r_{min}^6}{r_{eff}^6}\right) \right]`,
     formulaNote: String.raw`r_{eff}^6 = r^6 + \alpha \cdot r_{min}^6`,
-    description: 'Soft-core Lennard-Jones. Remains finite at r→0, allowing exploration of near-native poses with minor clashes.',
+    description: 'Soft-core Lennard-Jones. It stays finite at full overlap, so a decoy with a small clash is not thrown away.',
   },
   {
     term: 'E_{desolv}',
     weight: 'w = 0.06',
     formula: String.raw`E_{desolv} = -\sum_{i} ASP_i \cdot burial_i \cdot 4\pi r_i^2`,
     formulaNote: null,
-    description: 'Empirical atomic solvation parameters penalize burial of polar atoms (N, O) and reward burial of hydrophobic atoms (C, S).',
+    description: 'Empirical atomic solvation parameters. Burying a polar atom (N, O) costs energy; burying a carbon or a sulfur gains it.',
   },
   {
     term: 'E_{air}',
     weight: 'w = 1.0',
-    formula: String.raw`E_{air} = k \cdot (d - 7)^2 \quad \text{if } d > 7\text{Å}`,
-    formulaNote: null,
-    description: 'Flat-bottom harmonic on Cα–Cα distances. No penalty within 0–7Å; quadratic penalty beyond. HADDOCK-inspired.',
+    formula: String.raw`E_{air} = k \cdot \Delta^2 \quad \text{if } \Delta \leq 1\text{Å}`,
+    formulaNote: String.raw`\Delta = \max(d_{eff} - 4\text{Å},\, 0), \quad k = 10, \quad E_{air} = k(2\Delta - 1) \text{ beyond}`,
+    description: 'Soft-square on the effective distance of a restraint, over the heavy atoms of both residues. The form HADDOCK uses.',
   },
 ]
 
@@ -41,8 +42,9 @@ export function HowItWorks() {
           Algorithm
         </h2>
         <p className="text-slate-600 dark:text-slate-400 text-center mb-12 max-w-2xl mx-auto">
-          gdock uses a genetic algorithm to optimize rigid-body protein-protein docking,
-          guided by a physics-based scoring function and optional experimental restraints.
+          A genetic algorithm searches six numbers: three angles and three translations
+          of the ligand. The score and the restraints, which every run needs, decide
+          which individuals survive.
         </p>
 
         <div className="grid lg:grid-cols-2 gap-8 lg:gap-12">
@@ -52,7 +54,7 @@ export function HowItWorks() {
               Genetic Algorithm
             </h3>
             <p className="text-slate-600 dark:text-slate-400 text-sm mb-6">
-              Each candidate pose is encoded as a chromosome with 6 genes:
+              Each decoy is encoded as a chromosome with 6 genes:
               three Euler angles (α, β, γ) for rotation and three translations (x, y, z)
               for positioning the ligand relative to the receptor.
             </p>

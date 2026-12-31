@@ -204,9 +204,8 @@ export function DockJob() {
   return (
     <div>
       <p className="text-slate-600 dark:text-slate-400 mb-6">
-        Upload a receptor and ligand mmCIF file, specify residue restraints,
-        then run the genetic algorithm docking engine directly in your
-        browser. If a file has more than one chain, choose the chain.
+        Upload a receptor and a ligand in mmCIF, then add the residue pairs that
+        should touch. If a file has more than one chain, choose the chain.
       </p>
 
       {/* File inputs */}
@@ -301,7 +300,7 @@ export function DockJob() {
           </div>
         ) : (
           <p className="text-xs text-slate-400 dark:text-slate-500">
-            No restraints — select a receptor and ligand residue above to add a pair.
+            No restraints yet. Pick a receptor residue and a ligand residue above, then press Add.
           </p>
         )}
       </div>
@@ -550,7 +549,7 @@ export function DockJob() {
                   <Th label="VDW" tooltip="Van der Waals energy. Measures steric complementarity between receptor and ligand." />
                   <Th label="Desolv" tooltip="Desolvation energy. Penalty for burying polar atoms; reward for burying hydrophobic atoms." />
                   <Th label="AIR" tooltip="Ambiguous Interaction Restraints. Flat-bottom harmonic penalty when restrained residue pairs exceed 7 Å." />
-                  <Th label="Cluster" tooltip="Size of the cluster of a cluster centre. Larger clusters indicate how frequently this conformation was found. — if the decoy is not a cluster centre." />
+                  <Th label="Cluster" tooltip="How many decoys the cluster of this centre holds. A large cluster means the search found this conformation many times. A dash means the decoy is not a cluster centre." />
                 </tr>
               </thead>
               {result.models.map((m) => {

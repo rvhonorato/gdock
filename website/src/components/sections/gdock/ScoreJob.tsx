@@ -46,9 +46,9 @@ export function ScoreJob() {
   return (
     <div>
       <p className="text-slate-600 dark:text-slate-400 mb-6">
-        Upload a receptor and ligand mmCIF file to visualise the complex and
-        compute VDW, electrostatic and desolvation energies instantly. If a
-        file has more than one chain, choose the chain.
+        Upload a receptor and a ligand in mmCIF. The viewer shows the complex, and
+        the energy terms appear below it: vdw, desolv and the total. If a file has
+        more than one chain, choose the chain.
       </p>
 
       <div className="grid sm:grid-cols-2 gap-4 mb-6">

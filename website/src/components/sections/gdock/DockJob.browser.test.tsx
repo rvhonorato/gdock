@@ -42,7 +42,7 @@ async function uploadAndAddRestraint(user: User, container: HTMLElement) {
 describe('DockJob (real WASM)', () => {
   it('renders description, upload areas, restraints section and disabled dock button', () => {
     const { container } = render(<DockJob />);
-    expect(within(container).getByText(/upload a receptor and ligand mmcif/i)).toBeInTheDocument();
+    expect(within(container).getByText(/upload a receptor and a ligand in mmcif/i)).toBeInTheDocument();
     expect(within(container).getByText('Receptor')).toBeInTheDocument();
     expect(within(container).getByText('Ligand')).toBeInTheDocument();
     expect(within(container).getByText('Restraints')).toBeInTheDocument();

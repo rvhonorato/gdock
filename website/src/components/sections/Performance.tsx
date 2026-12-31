@@ -7,12 +7,12 @@ const benchmarkStats = [
   { value: '35.1%', label: 'High quality', description: 'DockQ ≥ 0.80' },
 ]
 
-// A docking is parallel, so the same work takes less time on more cores. The
-// median run is 1170 seconds of CPU time, which is what these divide.
+// The median, the 95th percentile and the longest case of the CPU time,
+// divided by 8 cores.
 const timingStats = [
-  { value: '2.4 min', label: 'Median, 8 cores' },
-  { value: '39 s', label: 'Median, 30 cores' },
-  { value: '3.2 min', label: '95th percentile, 30 cores' },
+  { value: '2.4 min', label: 'median' },
+  { value: '12 min', label: 'slowest 5%' },
+  { value: '44 min', label: 'longest case' },
 ]
 
 const dockqLegend = [
@@ -74,16 +74,15 @@ export function Performance() {
           <div className="bg-white border border-slate-200 dark:border-slate-700 rounded-lg p-4">
             <img
               src="/images/plot_cpu_time.svg"
-              alt="Curve of the CPU time of each docking across the benchmark"
+              alt="Curve of the time of each docking on 8 cores, across the benchmark"
               width={640}
               height={400}
               loading="lazy"
               className="w-full h-auto"
             />
             <p className="text-xs text-slate-400 dark:text-slate-500 mt-2 text-center">
-              CPU time is the wall-clock time multiplied by the number of cores, so it is
-              the same on any machine. Divide it by your cores to get the wait: 20 CPU
-              minutes is 2.5 minutes on 8 cores.
+              Each step up is one case. Half of the 271 cases finish within 2.4 minutes
+              and 9 in 10 within 8 minutes, on 8 cores.
             </p>
           </div>
         </div>
@@ -93,7 +92,7 @@ export function Performance() {
           {/* Timing */}
           <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-8">
             <h3 className="text-base font-heading font-semibold text-slate-900 dark:text-slate-100 mb-6 text-center">
-              Runtime Performance
+              Runtime, on 8 cores
             </h3>
             <div className="grid grid-cols-3 gap-4">
               {timingStats.map(stat => (
@@ -108,9 +107,7 @@ export function Performance() {
               ))}
             </div>
             <p className="text-center text-xs text-slate-400 dark:text-slate-500 mt-6">
-              A docking runs in parallel, so it finishes faster on more cores: the median
-              is 4.9 minutes on 4 cores, 2.4 on 8, and 39 seconds on 30. Larger complexes
-              take longer.
+              All 271 cases of the benchmark. A larger complex takes longer.
             </p>
           </div>
 
@@ -120,8 +117,8 @@ export function Performance() {
               About DockQ
             </h3>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
-              DockQ is a continuous quality measure for protein docking models, combining interface RMSD,
-              ligand RMSD, and fraction of native contacts into a single score between 0 and 1.
+              DockQ grades a docking model from 0 to 1. It mixes the interface RMSD,
+              the ligand RMSD and the fraction of native contacts.
             </p>
             <div className="flex flex-col gap-2 text-sm">
               {dockqLegend.map(item => (

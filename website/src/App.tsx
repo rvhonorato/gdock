@@ -6,6 +6,7 @@ import { HowItWorks } from './components/sections/HowItWorks'
 import { Performance } from './components/sections/Performance'
 import { CliReference } from './components/sections/CliReference'
 import { Gdock } from './components/sections/Gdock'
+import { Changelog } from './components/sections/Changelog'
 
 function App() {
   return (
@@ -18,6 +19,7 @@ function App() {
         <Performance />
         <Installation />
         <CliReference />
+        <Changelog />
       </main>
       <Footer />
     </div>

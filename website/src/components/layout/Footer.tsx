@@ -32,11 +32,6 @@ export function Footer() {
                 </a>
               </li>
               <li>
-                <a href="/gdock_paper_submitted.pdf" target="_blank" rel="noopener noreferrer" className="text-slate-600 hover:text-accent-500 dark:text-slate-400 dark:hover:text-accent-400 transition-colors">
-                  Preprint (JOSS)
-                </a>
-              </li>
-              <li>
                 <a href="https://codeberg.org/rvhonorato/gdock/issues" target="_blank" rel="noopener noreferrer" className="text-slate-600 hover:text-accent-500 dark:text-slate-400 dark:hover:text-accent-400 transition-colors">
                   Report Issues
                 </a>
@@ -59,7 +54,17 @@ export function Footer() {
           </div>
         </div>
         <div className="mt-8 pt-8 border-t border-slate-200 dark:border-slate-700 text-center text-sm text-slate-500">
-          <p>© 2026 Rodrigo V. Honorato · Software released under 0BSD License</p>
+          <p>
+            © 2026 Rodrigo V. Honorato · Software released under the{' '}
+            <a
+              href="https://opensource.org/license/0bsd"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-accent-500 dark:hover:text-accent-400 transition-colors"
+            >
+              0BSD license
+            </a>
+          </p>
         </div>
       </div>
     </footer>
