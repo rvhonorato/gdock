@@ -2,7 +2,7 @@
 """Collect the metrics of one benchmark run into results.csv and summary.csv.
 
 gdock 3 keeps the metrics in the mmCIF files, so the script reads them with
-DuckDB and its "mmcif" community extension. In models.cif of each case,
+DuckDB and its "mmcif" community extension, which the query installs itself. In models.cif of each case,
 _gdock_model names the selected models, _gdock_individual holds their metrics,
 and _gdock_run holds the settings of the run.
 
@@ -32,10 +32,8 @@ from common import (
 TERMS = (
     "score",
     "vdw",
-    "elec",
     "desolv",
     "air",
-    "clash",
     "dockq",
     "irmsd",
     "rmsd",
@@ -78,6 +76,9 @@ def read_query(models: list[Path]) -> str:
     """
     values = ", ".join(f"CAST(i.{term} AS DOUBLE) AS {term}" for term in TERMS)
     return f"""
+-- INSTALL is a no-op once the extension is there, so this works offline after
+-- the first run, and a new machine needs no manual step.
+INSTALL mmcif FROM community;
 LOAD mmcif;
 CREATE TABLE model AS {scan(models, "gdock_model")};
 CREATE TABLE individual AS {scan(models, "gdock_individual")};

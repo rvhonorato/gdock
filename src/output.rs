@@ -125,10 +125,8 @@ fn settings_parameters(s: &Settings) -> Vec<(&'static str, Value, &'static str)>
         ("population_size", text(p.population_size), "integer"),
         ("max_generations", text(p.max_generations), "integer"),
         ("w_vdw", text(p.weights.vdw), "float"),
-        ("w_elec", text(p.weights.elec), "float"),
         ("w_desolv", text(p.weights.desolv), "float"),
         ("w_air", text(p.weights.air), "float"),
-        ("w_clash", text(p.weights.clash), "float"),
         ("convergence_window", text(s.convergence_window), "integer"),
         (
             "hall_of_fame_max_size",
@@ -225,7 +223,7 @@ fn model_row(model_num: usize, d: &Decoy) -> Vec<Value> {
     ]
 }
 
-const INDIVIDUAL_COLUMNS: [&str; 19] = [
+const INDIVIDUAL_COLUMNS: [&str; 17] = [
     "generation",
     "individual",
     "alpha",
@@ -236,10 +234,8 @@ const INDIVIDUAL_COLUMNS: [&str; 19] = [
     "z",
     "score",
     "vdw",
-    "elec",
     "desolv",
     "air",
-    "clash",
     "restraint_penalty",
     "dockq",
     "irmsd",
@@ -248,8 +244,8 @@ const INDIVIDUAL_COLUMNS: [&str; 19] = [
 ];
 
 /// About how many bytes one `_gdock_individual` row takes, to size the
-/// output buffer: 19 fields, most of them a signed number of 4 or 8 decimals.
-const INDIVIDUAL_ROW_BYTES: usize = 176;
+/// output buffer: 17 fields, most of them a signed number of 4 or 8 decimals.
+const INDIVIDUAL_ROW_BYTES: usize = 160;
 
 /// Write the individuals. A run has tens of thousands of them, so each row
 /// goes straight into `out`, with no `Value` for each field.
@@ -260,7 +256,7 @@ fn write_individuals(out: &mut String, individuals: &[Individual]) {
         let g = &e.genes;
         let _ = write!(
             out,
-            "{} {} {:.8} {:.8} {:.8} {:.8} {:.8} {:.8} {:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}",
+            "{} {} {:.8} {:.8} {:.8} {:.8} {:.8} {:.8} {:.4} {:.4} {:.4} {:.4} {:.4}",
             e.generation,
             e.individual,
             g[0],
@@ -271,10 +267,8 @@ fn write_individuals(out: &mut String, individuals: &[Individual]) {
             g[5],
             e.fitness,
             e.vdw,
-            e.elec,
             e.desolv,
             e.air,
-            e.clash,
             i.restraint_penalty,
         );
         let _ = match &i.metrics {
@@ -703,7 +697,7 @@ mod modelcif {
         }
     }
 
-    const SCORES: [Metric<HallOfFameEntry>; 6] = [
+    const SCORES: [Metric<HallOfFameEntry>; 4] = [
         metric(
             "score",
             "gdock score: the weighted sum of the energy terms; lower is better",
@@ -711,7 +705,6 @@ mod modelcif {
             |e| e.fitness,
         ),
         metric("vdw", "van der Waals energy", "energy", |e| e.vdw),
-        metric("elec", "electrostatic energy", "energy", |e| e.elec),
         metric("desolv", "desolvation energy", "energy", |e| e.desolv),
         metric(
             "air",
@@ -719,15 +712,6 @@ mod modelcif {
             "energy",
             |e| e.air,
         ),
-        Metric {
-            other: Some("count"),
-            ..metric(
-                "clash",
-                "number of atom pairs closer than the sum of their van der Waals radii",
-                "other",
-                |e| e.clash,
-            )
-        },
     ];
 
     /// Only a run with a reference has these.
@@ -833,16 +817,8 @@ mod tests {
         let mut hof = HallOfFame::new();
         // The worse decoy first, so that the order of the input is not the
         // order of the score.
-        hof.try_add(
-            &[PI, PI, PI, 10.0, 10.0, 10.0],
-            -50.0,
-            1.0,
-            2.0,
-            3.0,
-            4.0,
-            0.0,
-        );
-        hof.try_add(&[0.0; 6], -100.0, 1.0, 2.0, 3.0, 4.0, 0.0);
+        hof.try_add(&[PI, PI, PI, 10.0, 10.0, 10.0], -50.0, 1.0, 2.0, 3.0);
+        hof.try_add(&[0.0; 6], -100.0, 1.0, 2.0, 3.0);
         hof
     }
 
@@ -1034,13 +1010,13 @@ mod tests {
             assert_eq!(kinds[row], "model coordinates");
         }
 
-        // With a reference: 6 scores and 4 DockQ metrics for each model.
+        // With a reference: 4 scores and 4 DockQ metrics for each model.
         let metric_ids = set(column("ma_qa_metric", "id"));
-        assert_eq!(metric_ids.len(), 10);
+        assert_eq!(metric_ids.len(), 8);
         let models = set(column("ma_model_list", "ordinal_id"));
         assert_eq!(
             column("ma_qa_metric_global", "metric_value").len(),
-            decoys.len() * 10
+            decoys.len() * 8
         );
         assert!(set(column("ma_qa_metric_global", "metric_id")).is_subset(&metric_ids));
         assert!(set(column("ma_qa_metric_global", "model_id")).is_subset(&models));
@@ -1070,7 +1046,7 @@ mod tests {
         let blocks = cif::parse(&text).unwrap();
 
         let metrics = blocks[0].category("ma_qa_metric").unwrap();
-        assert_eq!(metrics.row_count(), 6);
+        assert_eq!(metrics.row_count(), 4);
         assert!(!text.contains("DockQ"));
     }
 

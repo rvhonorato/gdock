@@ -48,9 +48,8 @@ docking jobs without installing anything locally.
 
 - **Fast**: Genetic algorithm with early stopping and elitism
 - **Information-driven**: Uses residue restraints to guide docking
-- **Flexible scoring**: Configurable energy weights (VDW, electrostatics,
-  desolvation, restraints, clashes)
-- **Clash penalty**: Decoys with overlapping atoms get a worse score
+- **Flexible scoring**: Configurable energy weights (VDW, desolvation,
+  restraints)
 - **Quality metrics**: Optional DockQ calculation when reference structure is
   provided
 - **Clustering**: FCC-based clustering to group similar solutions
@@ -141,8 +140,8 @@ The run file holds every individual of every generation, so a selection
 needs no new run, and no input file. There are two criteria:
 
 - `--criterion rank` (default): the best unique decoys by one term.
-  `--ordered-by` picks the term: `score` (default), `vdw`, `elec`, `desolv`,
-  `air` or `clash`. Lower is better.
+  `--ordered-by` picks the term: `score` (default), `vdw`, `desolv` or `air`.
+  Lower is better.
 - `--criterion cluster`: FCC clustering, and the centre of each cluster.
   `--pool` sets how many of the best unique decoys to cluster.
 
@@ -183,6 +182,12 @@ gdock score \
   --ligand ligand.cif:B \
   --restraints A.933:B.6,A.936:B.8,A.940:B.42
 ```
+
+It writes one TSV header and one row: the energy terms, the weights, and three
+values that are not part of the score. `clashes` counts the atom pairs closer
+than 2 A, `contacts` the pairs within 5 A, and `clash_pct` is their ratio. The
+score has no clash term, so this ratio is how you tell whether two partners
+interpenetrate. A bound complex reads near zero.
 
 ### Generate restraints (`restraints`)
 
@@ -248,14 +253,10 @@ Options:
           Number of processors to use (default: total - 2)
       --w_vdw <WEIGHT>
           Weight for VDW energy term
-      --w_elec <WEIGHT>
-          Weight for electrostatic energy term
       --w_desolv <WEIGHT>
           Weight for desolvation energy term
       --w_air <WEIGHT>
           Weight for AIR restraint energy term
-      --w_clash <WEIGHT>
-          Weight for the clash-count penalty term (0 to disable)
   -h, --help
           Print help
 ```
@@ -272,7 +273,7 @@ Arguments:
 Options:
       --criterion <CRITERION>         'rank': the best unique decoys by one term (default); 'cluster': the centre of each FCC cluster [default: rank] [possible values: rank, cluster]
       --top <N>                       How many models to write (default: the value in the run file)
-      --ordered-by <TERM>             The term that 'rank' sorts by; lower is better [default: score] [possible values: score, vdw, elec, desolv, air, clash]
+      --ordered-by <TERM>             The term that 'rank' sorts by; lower is better [default: score] [possible values: score, vdw, desolv, air]
       --fcc-cutoff <FRACTION>         Least fraction of common contacts of two cluster members
       --contact-distance <ANGSTROMS>  Distance that makes two residues a contact
       --min-cluster-size <N>          Least number of members of a cluster
@@ -298,14 +299,10 @@ Options:
           Reference mmCIF complex for the DockQ metrics, with the chains of each partner (for example 2oob.cif:A:B or 9qfw.cif:H,L:A,B)
       --w_vdw <WEIGHT>
           Weight for VDW energy term
-      --w_elec <WEIGHT>
-          Weight for electrostatic energy term
       --w_desolv <WEIGHT>
           Weight for desolvation energy term
       --w_air <WEIGHT>
           Weight for AIR restraint energy term
-      --w_clash <WEIGHT>
-          Weight for the clash-count penalty term (0 to disable)
   -h, --help
           Print help
 ```
@@ -489,14 +486,12 @@ gdock uses:
 
 - **Genetic Algorithm**: Population of 150, elitism (top 5), tournament
   selection
-- **Energy Function**: VDW + Electrostatics + Desolvation + AIR restraints +
-  Clashes
+- **Energy Function**: VDW + Desolvation + AIR restraints. The soft-core VDW
+  holds a bounded repulsive wall, so an overlap costs energy.
 - **Restraints**: HADDOCK-style ambiguous interaction restraints (AIR). The
   effective distance of a restraint is calculated from all heavy-atom pairs.
   There is no penalty up to 4 Angstrom. Above that, a soft-square potential
   applies: quadratic for the first Angstrom, then linear.
-- **Clashes**: Number of atom pairs that are closer than the sum of their van
-  der Waals radii
 - **Early Stopping**: Converges when no improvement for 50 generations
 - **Hall of Fame**: Keeps the unique decoys of all generations. If two decoys
   are almost the same, it keeps the better one.
@@ -527,7 +522,7 @@ chains = {"receptor_chains": ["A"], "ligand_chains": ["B"]}
 
 # Score a receptor-ligand complex
 scores = gdock.score(complex_cif, complex_cif, **chains)
-print(scores)  # {"vdw": ..., "elec": ..., "desolv": ..., "clash": ..., "total": ...}
+print(scores)  # {"vdw": ..., "desolv": ..., "total": ...}
 
 # Step 1: run the docking. This writes the trace, and selects no model.
 result = gdock.run(
@@ -557,11 +552,11 @@ result = gdock.run(complex_cif, complex_cif, **chains, restraints="ambig.tbl")
 
 ```python
 score(receptor_cif, ligand_cif, receptor_chains=None, ligand_chains=None,
-      w_vdw=1.0, w_elec=0.0, w_desolv=0.025, w_clash=0.107) -> dict
+      w_vdw=1.0, w_desolv=0.06) -> dict
 ```
 
 Calculates the energy terms of a complex, without restraints. The result has
-the keys `vdw`, `elec`, `desolv`, `clash` and `total`.
+the keys `vdw`, `desolv` and `total`.
 
 ### `run`
 
@@ -577,10 +572,8 @@ run(
     ncores=None,           # default: all available
     seed=None,             # default: 42
     w_vdw=1.0,
-    w_elec=0.0,
-    w_desolv=0.025,
+    w_desolv=0.06,
     w_air=1.0,
-    w_clash=0.107,
 ) -> dict
 ```
 
@@ -611,7 +604,7 @@ select(
     run_cif,
     criterion="rank",        # or "cluster"
     top=None,                # default: the value in the run file
-    ordered_by="score",      # score, vdw, elec, desolv, air or clash
+    ordered_by="score",      # score, vdw, desolv or air
     fcc_cutoff=None,         # default: the value in the run file
     contact_distance=None,   # default: the value in the run file
     min_cluster_size=None,   # default: the value in the run file
@@ -639,8 +632,8 @@ Each model has these keys:
 - `scoreRank`: its rank by the term that `ordered_by` names
 - `clusterRank`, `clusterSize`: its cluster, or `None` with `criterion="rank"`
 - `generation`, `individual`: its row in `_gdock_individual`
-- `score`, `vdw`, `elec`, `desolv`, `air`, `clash`: the score and the energy
-  terms, as the run file holds them, with 4 decimals
+- `score`, `vdw`, `desolv`, `air`: the score and the energy terms, as the run
+  file holds them, with 4 decimals
 - `cif`: the mmCIF text of the full complex (receptor and docked ligand)
 
 A run holds every individual of every generation, so a second selection needs
@@ -750,7 +743,7 @@ await init();
 // The functions take mmCIF text. Give the chains if a text has more than one.
 console.log(list_chains(complexCif)); // ["A", "B"]
 
-const scores = score_structures(complexCif, complexCif, ["A"], ["B"], 1.0, 0.0, 0.025);
+const scores = score_structures(complexCif, complexCif, ["A"], ["B"], 1.0, 0.0, 0.06);
 console.log(scores.total);
 
 const pairs = JSON.stringify([["A.933", "B.6"], ["A.936", "B.8"]]);
@@ -778,8 +771,8 @@ one chain.
 
 | Function | Python function |
 |---|---|
-| `score_structures(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, w_vdw, w_elec, w_desolv, w_clash?)` | `score` |
-| `run_docking(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_elec?, w_desolv?, w_air?, w_clash?)` | `run` |
+| `score_structures(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, w_vdw, w_desolv)` | `score` |
+| `run_docking(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, restraint_pairs_json, max_generations?, seed?, population_size?, w_vdw?, w_desolv?, w_air?)` | `run` |
 | `select(run_cif, criterion?, top?, ordered_by?, fcc_cutoff?, contact_distance?, min_cluster_size?, pool?, source?)` | `select` |
 | `generate_restraints(receptor_cif, ligand_cif, receptor_chains?, ligand_chains?, cutoff?, mode?)` | `generate_restraints` |
 | `tbl_to_pairs(tbl, receptor_chains, ligand_chains)` | `tbl_to_pairs` |

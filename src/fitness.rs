@@ -1,36 +1,57 @@
 use crate::constants::{
-    AIR_ASYMPTOTE, AIR_FORCE_CONSTANT, AIR_RSWITCH, AIR_UPPER_BOUND, DESOLV_CUTOFF, ELEC_CUTOFF,
-    ELEC_MIN_DISTANCE, SOFTCORE_ALPHA, VDW_CUTOFF,
+    AIR_ASYMPTOTE, AIR_FORCE_CONSTANT, AIR_RSWITCH, AIR_UPPER_BOUND, DESOLV_CUTOFF, SOFTCORE_ALPHA,
+    VDW_CUTOFF,
 };
 use crate::restraints;
 use crate::structure;
 use crate::structure::Atom;
 
-/// Counts clashing atom pairs between two molecules (all-vs-all).
+/// Says if an atom has a van der Waals size.
 ///
-/// A clash is a pair whose distance is below the sum of their van der Waals radii.
-/// Returns `(clashing_pairs, total_pairs)` so callers can report both an absolute
-/// count and a percentage.
-pub fn count_clashes(
-    molecule1: &structure::Molecule,
-    molecule2: &structure::Molecule,
-) -> (usize, usize) {
-    let mut clashes = 0;
-    let mut total = 0;
-
-    for atom1 in &molecule1.0 {
-        for atom2 in &molecule2.0 {
-            total += 1;
-
-            let dist = structure::distance(atom1, atom2);
-            let vdw_dist = atom1.vdw_radius() + atom2.vdw_radius();
-            if dist < vdw_dist {
-                clashes += 1;
-            }
-        }
-    }
-    (clashes, total)
+/// A polar hydrogen of OPLS-UA has none, and neither has an atom that the force
+/// field gives no type. Such an atom takes no part in a term that is about size:
+/// it cannot clash, and it cannot bury a neighbour.
+fn has_size(atom: &Atom) -> bool {
+    atom.vdw_radius() > 0.0
 }
+
+/// The two terms that the score no longer holds, kept here as a note.
+///
+/// Measured on the dockground set (163 ensembles, 100 decoys each) on
+/// 2026-12-30, after the move to OPLS-UA. Neither earns a weight, so both are
+/// out of the score, out of the run file and out of the CLI. Put them back only
+/// with a measurement that beats these numbers.
+///
+/// ELECTROSTATICS. Coulomb with a distance-dependent dielectric:
+///
+/// ```text
+/// E = 332.0636 * q1 * q2 / r^2   for 1.0 A < r < 15.0 A
+/// ```
+///
+/// A bare X-ray file holds no hydrogen, so the heavy atoms alone read net
+/// negative, and arginine reads -1.65 instead of +1. The fix was a pass over
+/// the molecule that gave the charge of each absent polar hydrogen to its
+/// parent heavy atom (`Molecule::condense_missing_hydrogens`, with the 42
+/// hydrogens in `toppar::polar_hydrogens`). Both went out with this term, so
+/// putting the term back needs them back; see the history of this file.
+/// With that condensation the term is physically sound: its mean goes from +1864 to -0.7, and 8099 of
+/// 16300 decoy rows read attractive instead of none. Alone it ranks the
+/// near-native decoy first for 3.1% of complexes, on 1% chance. Added to the
+/// vdW and the desolvation it gains nothing, and the fitted weight is zero.
+/// Building the polar hydrogens with pdb2pqr does not change that: 58 complexes
+/// better, 71 worse, 34 unchanged. A constant in the dielectric cannot change
+/// this, because a prefactor is absorbed by the weight; only another functional
+/// form could.
+///
+/// CLASH COUNT. The pairs closer than the sum of their contact radii, where the
+/// radius is `rmin2 * VDW_RADIUS_FROM_RMIN2`, with the sizeless atoms left out.
+/// On dockground the near-native decoy sits below its own ensemble median for
+/// 47 to 51% of complexes, which is chance, at every overlap tolerance from 0 to
+/// 0.8 A. The soft-core vdW already holds a bounded repulsive wall at
+/// `SOFTCORE_ALPHA` 0.25, so the steric penalty does not depend on this count.
+/// `evaluator::calculate_clashes` still counts clashes for the metrics; that one
+/// reports, it does not score.
+const _TERMS_NO_LONGER_IN_THE_SCORE: () = ();
 
 /// Soft-core Lennard-Jones potential for docking.
 ///
@@ -84,16 +105,13 @@ pub fn vdw_energy(receptor: &structure::Molecule, ligand: &structure::Molecule) 
 
     for atom1 in &receptor.0 {
         for atom2 in &ligand.0 {
-            // Check if atoms are not from the same molecule
-            if atom1.serial != atom2.serial {
-                let dist = structure::distance(atom1, atom2);
-                if dist > 0.0 && dist < VDW_CUTOFF {
-                    // Use soft-core potential to prevent catastrophic energies
-                    let vdw = softcore_lj_potential(atom1, atom2, dist, SOFTCORE_ALPHA);
-                    // Still apply capping for extreme cases
-                    let capped_vdw = vdw.clamp(-50.0, 500.0);
-                    energy += capped_vdw;
-                }
+            let dist = structure::distance(atom1, atom2);
+            if dist > 0.0 && dist < VDW_CUTOFF {
+                // Use soft-core potential to prevent catastrophic energies
+                let vdw = softcore_lj_potential(atom1, atom2, dist, SOFTCORE_ALPHA);
+                // Still apply capping for extreme cases
+                let capped_vdw = vdw.clamp(-50.0, 500.0);
+                energy += capped_vdw;
             }
         }
     }
@@ -141,7 +159,7 @@ pub fn desolv_energy(receptor: &structure::Molecule, ligand: &structure::Molecul
         }
 
         let mut burial_count = 0;
-        for atom2 in &ligand.0 {
+        for atom2 in ligand.0.iter().filter(|atom| has_size(atom)) {
             let dist = structure::distance(atom1, atom2);
             if dist < DESOLV_CUTOFF {
                 burial_count += 1;
@@ -166,7 +184,7 @@ pub fn desolv_energy(receptor: &structure::Molecule, ligand: &structure::Molecul
         }
 
         let mut burial_count = 0;
-        for atom1 in &receptor.0 {
+        for atom1 in receptor.0.iter().filter(|atom| has_size(atom)) {
             let dist = structure::distance(atom1, atom2);
             if dist < DESOLV_CUTOFF {
                 burial_count += 1;
@@ -226,41 +244,6 @@ pub fn satisfaction_ratio_ambiguous(
     satisfied as f64 / restraints.len() as f64
 }
 
-/// Calculates the electrostatic energy between two molecules.
-///
-/// Uses distance-dependent dielectric (ε = r) which is common in protein docking
-/// to dampen long-range electrostatic interactions.
-///
-/// Formula: E = k * (q1 * q2) / (ε * r) where ε = r, thus E = k * (q1 * q2) / r²
-///
-/// # Arguments
-///
-/// * `receptor` - The receptor molecule.
-/// * `ligand` - The ligand molecule.
-///
-/// # Returns
-///
-/// The electrostatic energy in kcal/mol.
-pub fn elec_energy(receptor: &structure::Molecule, ligand: &structure::Molecule) -> f64 {
-    // Coulomb's constant in kcal⋅Å/(mol⋅e²) for molecular mechanics
-    let k = 332.0636;
-    let mut energy = 0.0;
-
-    for atom1 in &receptor.0 {
-        for atom2 in &ligand.0 {
-            let dist = structure::distance(atom1, atom2);
-            if dist > ELEC_MIN_DISTANCE && dist < ELEC_CUTOFF {
-                let charge1 = atom1.charge;
-                let charge2 = atom2.charge;
-                // Distance-dependent dielectric: ε = r
-                energy += k * (charge1 * charge2) / (dist * dist);
-            }
-        }
-    }
-
-    energy
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,21 +270,37 @@ mod tests {
     }
 
     #[test]
-    fn test_count_clashes_returns_count_and_total() {
-        let mut mol1 = structure::Molecule::new();
-        mol1.0.push(create_test_atom(0.0, 0.0, 0.0, "C", 0.0));
-        mol1.0.push(create_test_atom(0.5, 0.0, 0.0, "C", 0.0));
+    fn a_pair_counts_whatever_its_serial_numbers_are() {
+        // The two molecules are numbered from 1 each, so a receptor atom and a
+        // ligand atom often share a serial number. They are still a pair.
+        let mut receptor = structure::Molecule::new();
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, "C", 0.0));
+        let mut ligand = structure::Molecule::new();
+        ligand.0.push(create_test_atom(4.0, 0.0, 0.0, "C", 0.0));
 
-        let mut mol2 = structure::Molecule::new();
-        mol2.0.push(create_test_atom(0.2, 0.0, 0.0, "C", 0.0)); // clashes with both
-        mol2.0.push(create_test_atom(50.0, 0.0, 0.0, "C", 0.0)); // far from both
+        assert_eq!(receptor.0[0].serial, ligand.0[0].serial);
+        assert!(vdw_energy(&receptor, &ligand) != 0.0);
+    }
 
-        let (clashes, total) = count_clashes(&mol1, &mol2);
-        assert_eq!(total, 4, "2x2 = 4 pairs");
-        assert_eq!(
-            clashes, 2,
-            "the close mol2 atom clashes with both mol1 atoms"
-        );
+    #[test]
+    fn an_atom_without_a_size_buries_nothing() {
+        // A polar hydrogen of OPLS-UA has no vdW, and neither has an atom that
+        // the force field gives no type. Adding one must not move a term that
+        // is about size.
+        let mut receptor = structure::Molecule::new();
+        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, "C", 0.0));
+        let mut ligand = structure::Molecule::new();
+        ligand.0.push(create_test_atom(3.0, 0.0, 0.0, "C", 0.0));
+
+        let desolvation = desolv_energy(&receptor, &ligand);
+
+        // The hydrogen sits inside the carbon of the receptor.
+        let mut hydrogen = create_test_atom(1.0, 0.0, 0.0, "H", 0.4);
+        hydrogen.epsilon = 0.0;
+        hydrogen.rmin2 = 0.0;
+        ligand.0.push(hydrogen);
+
+        assert!((desolv_energy(&receptor, &ligand) - desolvation).abs() < 1e-12);
     }
 
     #[test]
@@ -359,49 +358,6 @@ mod tests {
             "full overlap must cost energy, got {overlap}"
         );
         assert!(well < 0.0, "the well must stay favorable, got {well}");
-    }
-
-    #[test]
-    fn test_elec_energy_neutral_atoms() {
-        let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, "C", 0.0)); // No charge
-
-        let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(5.0, 0.0, 0.0, "C", 0.0)); // No charge
-
-        let energy = elec_energy(&receptor, &ligand);
-        assert_eq!(energy, 0.0, "Energy should be zero for neutral atoms");
-    }
-
-    #[test]
-    fn test_elec_energy_charged_atoms() {
-        let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, "C", 1.0)); // +1 charge
-
-        let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(5.0, 0.0, 0.0, "C", -1.0)); // -1 charge
-
-        let energy = elec_energy(&receptor, &ligand);
-        assert!(
-            energy < 0.0,
-            "Opposite charges should give attractive (negative) energy"
-        );
-        assert!(energy.is_finite(), "Energy should be finite");
-    }
-
-    #[test]
-    fn test_elec_energy_same_charge() {
-        let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom(0.0, 0.0, 0.0, "C", 1.0)); // +1 charge
-
-        let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom(5.0, 0.0, 0.0, "C", 1.0)); // +1 charge
-
-        let energy = elec_energy(&receptor, &ligand);
-        assert!(
-            energy > 0.0,
-            "Same charges should give repulsive (positive) energy"
-        );
     }
 
     #[test]

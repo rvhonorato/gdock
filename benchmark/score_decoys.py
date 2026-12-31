@@ -28,15 +28,13 @@ from common import (
     start_logging,
 )
 
-COLUMNS = ("complex", "model", "score", "vdw", "elec", "desolv", "clash")
+COLUMNS = ("complex", "model", "score", "vdw", "desolv")
 
 # All the weights at 1, so the printed terms are the raw energies.
 WEIGHTS = (
     "--w_vdw", "1",
-    "--w_elec", "1",
     "--w_desolv", "1",
     "--w_air", "1",
-    "--w_clash", "1",
 )  # fmt: skip
 
 

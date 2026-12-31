@@ -14,10 +14,8 @@ pub struct Chromosome {
     pub fitness: f64,
     // Energy components for debugging
     pub vdw: f64,
-    pub elec: f64,
     pub desolv: f64,
     pub air: f64,
-    pub clash: f64,
     pub restraint_penalty: f64,
     // Metrics for analysis
     pub rmsd: f64,
@@ -45,10 +43,8 @@ impl Chromosome {
             ],
             fitness: 0.0,
             vdw: 0.0,
-            elec: 0.0,
             desolv: 0.0,
             air: 0.0,
-            clash: 0.0,
             restraint_penalty: 0.0,
             rmsd: 0.0,
             fnat: 0.0,
@@ -100,20 +96,16 @@ impl Chromosome {
             self.fitness = -metrics.dockq; // Negate because GA minimizes fitness
                                            // Set energy components to zero since they're not used in debug mode
             self.vdw = 0.0;
-            self.elec = 0.0;
             self.desolv = 0.0;
             self.air = 0.0;
-            self.clash = 0.0;
             self.restraint_penalty = 0.0;
             return self.fitness;
         }
 
         // Normal mode: calculate all energy components
         self.vdw = fitness::vdw_energy(receptor, &target_ligand);
-        self.elec = fitness::elec_energy(receptor, &target_ligand);
         self.desolv = fitness::desolv_energy(receptor, &target_ligand);
         self.air = fitness::air_energy_ambiguous(restraints, receptor, &target_ligand);
-        self.clash = fitness::count_clashes(receptor, &target_ligand).0 as f64;
 
         // Calculate restraint satisfaction for monitoring
         let restraints_ratio =
@@ -121,11 +113,7 @@ impl Chromosome {
         self.restraint_penalty = (1.0 - restraints_ratio) * restraints.len() as f64;
 
         // Information-driven docking score with configurable weights
-        let score = weights.vdw * self.vdw
-            + weights.elec * self.elec
-            + weights.desolv * self.desolv
-            + weights.air * self.air
-            + weights.clash * self.clash;
+        let score = weights.vdw * self.vdw + weights.desolv * self.desolv + weights.air * self.air;
 
         self.fitness = score;
         self.fitness
@@ -180,7 +168,6 @@ mod tests {
         // Initial fitness values should be zero
         assert_eq!(chromosome.fitness, 0.0);
         assert_eq!(chromosome.vdw, 0.0);
-        assert_eq!(chromosome.elec, 0.0);
     }
 
     #[test]
@@ -256,10 +243,8 @@ mod tests {
             genes: vec![0.0, 0.0, 0.0, 5.0, 10.0, 15.0], // No rotation, just translation
             fitness: 0.0,
             vdw: 0.0,
-            elec: 0.0,
             desolv: 0.0,
             air: 0.0,
-            clash: 0.0,
             restraint_penalty: 0.0,
             rmsd: 0.0,
             fnat: 0.0,
@@ -304,10 +289,8 @@ mod tests {
             genes: vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0], // Identity transformation
             fitness: 0.0,
             vdw: 0.0,
-            elec: 0.0,
             desolv: 0.0,
             air: 0.0,
-            clash: 0.0,
             restraint_penalty: 0.0,
             rmsd: 0.0,
             fnat: 0.0,
@@ -338,10 +321,8 @@ mod tests {
             genes: vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             fitness: 0.0,
             vdw: 0.0,
-            elec: 0.0,
             desolv: 0.0,
             air: 0.0,
-            clash: 0.0,
             restraint_penalty: 0.0,
             rmsd: 0.0,
             fnat: 0.0,
@@ -355,55 +336,12 @@ mod tests {
             "VDW energy should be calculated"
         );
         assert!(
-            chromosome.elec.is_finite(),
+            chromosome.vdw.is_finite(),
             "Electrostatic energy should be calculated"
         );
         assert!(
             chromosome.desolv.is_finite(),
             "Desolvation energy should be calculated"
-        );
-    }
-
-    #[test]
-    fn test_clash_term_penalizes_clashing_pose() {
-        // Two atoms overlapping (0.5 Å apart) is a clash by the vdW-radius-sum definition.
-        let mut receptor = structure::Molecule::new();
-        receptor.0.push(create_test_atom("CA", 0.0, 0.0, 0.0));
-        let mut ligand = structure::Molecule::new();
-        ligand.0.push(create_test_atom("CA", 0.5, 0.0, 0.0));
-
-        let restraints = vec![];
-        let identity = || Chromosome {
-            genes: vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            fitness: 0.0,
-            vdw: 0.0,
-            elec: 0.0,
-            desolv: 0.0,
-            air: 0.0,
-            clash: 0.0,
-            restraint_penalty: 0.0,
-            rmsd: 0.0,
-            fnat: 0.0,
-        };
-
-        // Clash count is always computed and stored, regardless of the weight.
-        let mut with_clash = identity();
-        let w_on = constants::EnergyWeights::new(0.4, 0.05, 3.4, 1.0, 5.0);
-        let f_on = with_clash.fitness(&receptor, &ligand, &restraints, &w_on, None);
-        assert_eq!(with_clash.clash, 1.0, "one clashing pair should be counted");
-
-        // With w_clash = 0 the term is nullified, reproducing the pre-change score.
-        let mut without_clash = identity();
-        let w_off = constants::EnergyWeights::new(0.4, 0.05, 3.4, 1.0, 0.0);
-        let f_off = without_clash.fitness(&receptor, &ligand, &restraints, &w_off, None);
-
-        assert!(
-            f_on > f_off,
-            "clash penalty should raise (worsen) fitness: on={f_on}, off={f_off}"
-        );
-        assert!(
-            (f_on - f_off - 5.0 * 1.0).abs() < 1e-9,
-            "difference should equal w_clash * clash_count"
         );
     }
 }

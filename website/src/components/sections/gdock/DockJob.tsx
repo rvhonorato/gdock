@@ -548,7 +548,6 @@ export function DockJob() {
                   <th className="text-left px-3 py-2 font-medium text-slate-500 dark:text-slate-400">Decoy</th>
                   <Th label="Score" tooltip="Overall score used to rank decoys. Lower is better. Weighted sum of all energy terms." />
                   <Th label="VDW" tooltip="Van der Waals energy. Measures steric complementarity between receptor and ligand." />
-                  <Th label="Elec" tooltip="Electrostatic energy. Coulombic interactions with distance-dependent dielectric." />
                   <Th label="Desolv" tooltip="Desolvation energy. Penalty for burying polar atoms; reward for burying hydrophobic atoms." />
                   <Th label="AIR" tooltip="Ambiguous Interaction Restraints. Flat-bottom harmonic penalty when restrained residue pairs exceed 7 Å." />
                   <Th label="Cluster" tooltip="Size of the cluster of a cluster centre. Larger clusters indicate how frequently this conformation was found. — if the decoy is not a cluster centre." />
@@ -574,14 +573,13 @@ export function DockJob() {
                       <td className="px-3 py-1.5 font-mono text-slate-600 dark:text-slate-300">decoy {m.model}</td>
                       <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">{m.score.toFixed(2)}</td>
                       <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{m.vdw.toFixed(2)}</td>
-                      <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{m.elec.toFixed(2)}</td>
                       <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{m.desolv.toFixed(2)}</td>
                       <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">{m.air.toFixed(2)}</td>
                       <td className="px-3 py-1.5 text-right font-mono tabular-nums text-slate-400 dark:text-slate-500">{m.clusterSize ?? '—'}</td>
                     </tr>
                     {isOpen && (
                       <tr>
-                        <td colSpan={8} className="p-3 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-700">
+                        <td colSpan={7} className="p-3 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-700">
                           <DockResultCard model={m} receptorCif={receptorCif} restraintPairs={pairs} />
                         </td>
                       </tr>

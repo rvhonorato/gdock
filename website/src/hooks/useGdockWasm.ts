@@ -90,32 +90,26 @@ export function useResidues(s: Structure | null): number[] {
 
 export interface ScoreOutput {
   vdw: number;
-  elec: number;
   desolv: number;
-  clash: number;
   total: number;
 }
 
 /** The default weights of the score, as `src/constants.rs` sets them. */
-export const SCORE_WEIGHTS = { vdw: 1.0, elec: 0.0, desolv: 0.025, clash: 0.107 };
+export const SCORE_WEIGHTS = { vdw: 1.0, desolv: 0.06 };
 
 export async function scoreStructures(
   receptor: Structure,
   ligand: Structure,
   wVdw = SCORE_WEIGHTS.vdw,
-  wElec = SCORE_WEIGHTS.elec,
   wDesolv = SCORE_WEIGHTS.desolv,
-  wClash = SCORE_WEIGHTS.clash,
 ): Promise<ScoreOutput> {
   await ensureInit();
   const result: ScoreResult = score_structures(
-    receptor.text, ligand.text, chainList(receptor), chainList(ligand), wVdw, wElec, wDesolv, wClash,
+    receptor.text, ligand.text, chainList(receptor), chainList(ligand), wVdw, wDesolv,
   );
   return {
     vdw: result.vdw,
-    elec: result.elec,
     desolv: result.desolv,
-    clash: result.clash,
     total: result.total,
   };
 }
@@ -133,10 +127,8 @@ export interface ModelOutput {
   individual: number;
   score: number;
   vdw: number;
-  elec: number;
   desolv: number;
   air: number;
-  clash: number;
   /** The docked ligand only, for the viewer. */
   ligandCif: string;
   /** The receptor and the docked ligand. */
@@ -189,10 +181,10 @@ export async function tblToPairs(
 export type Criterion = 'rank' | 'cluster';
 
 /** An energy term that a selection can sort by. */
-export type Term = 'score' | 'vdw' | 'elec' | 'desolv' | 'air' | 'clash';
+export type Term = 'score' | 'vdw' | 'desolv' | 'air';
 
 export const CRITERIA: Criterion[] = ['rank', 'cluster'];
-export const TERMS: Term[] = ['score', 'vdw', 'elec', 'desolv', 'air', 'clash'];
+export const TERMS: Term[] = ['score', 'vdw', 'desolv', 'air'];
 
 export interface SelectionOptions {
   /** Default: 'rank'. */

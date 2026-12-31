@@ -8,10 +8,8 @@ pub struct HallOfFameEntry {
     pub genes: [f64; 6],
     pub fitness: f64,
     pub vdw: f64,
-    pub elec: f64,
     pub desolv: f64,
     pub air: f64,
-    pub clash: f64,
     /// The generation and the index in the population where the GA found
     /// this decoy: its row in `_gdock_individual`.
     pub generation: u64,
@@ -25,10 +23,8 @@ impl HallOfFameEntry {
             genes: c.genes[..].try_into().expect("a chromosome has 6 genes"),
             fitness: c.fitness,
             vdw: c.vdw,
-            elec: c.elec,
             desolv: c.desolv,
             air: c.air,
-            clash: c.clash,
             generation,
             individual,
         }
@@ -56,16 +52,13 @@ impl HallOfFame {
     /// Try to add an entry if it is unique enough. Returns `true` if added.
     /// The entry links to no real individual, so only tests use it.
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     pub fn try_add(
         &mut self,
         genes: &[f64],
         fitness: f64,
         vdw: f64,
-        elec: f64,
         desolv: f64,
         air: f64,
-        clash: f64,
     ) -> bool {
         if genes.len() != 6 {
             return false;
@@ -74,10 +67,8 @@ impl HallOfFame {
             genes: genes.try_into().unwrap(),
             fitness,
             vdw,
-            elec,
             desolv,
             air,
-            clash,
             generation: 0,
             individual: 0,
         };
@@ -174,7 +165,7 @@ mod tests {
     fn test_hall_of_fame_add_entry() {
         let mut hof = HallOfFame::new();
         let genes = [0.0_f64; 6];
-        assert!(hof.try_add(&genes, -100.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+        assert!(hof.try_add(&genes, -100.0, 0.0, 0.0, 0.0));
         assert_eq!(hof.len(), 1);
     }
 
@@ -182,8 +173,8 @@ mod tests {
     fn test_hall_of_fame_rejects_duplicates() {
         let mut hof = HallOfFame::new();
         let genes = [0.0_f64; 6];
-        hof.try_add(&genes, -100.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        assert!(!hof.try_add(&genes, -100.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+        hof.try_add(&genes, -100.0, 0.0, 0.0, 0.0);
+        assert!(!hof.try_add(&genes, -100.0, 0.0, 0.0, 0.0));
         assert_eq!(hof.len(), 1);
     }
 
@@ -192,8 +183,8 @@ mod tests {
         let mut hof = HallOfFame::new();
         let genes1 = [0.0_f64; 6];
         let genes2 = [PI, PI, PI, 0.0, 0.0, 0.0];
-        hof.try_add(&genes1, -100.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        assert!(hof.try_add(&genes2, -90.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+        hof.try_add(&genes1, -100.0, 0.0, 0.0, 0.0);
+        assert!(hof.try_add(&genes2, -90.0, 0.0, 0.0, 0.0));
         assert_eq!(hof.len(), 2);
     }
 
@@ -202,8 +193,8 @@ mod tests {
         let mut hof = HallOfFame::new();
         let genes1 = [0.0_f64; 6];
         let genes2 = [0.0, 0.0, 0.0, 10.0, 10.0, 10.0];
-        hof.try_add(&genes1, -100.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        assert!(hof.try_add(&genes2, -90.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+        hof.try_add(&genes1, -100.0, 0.0, 0.0, 0.0);
+        assert!(hof.try_add(&genes2, -90.0, 0.0, 0.0, 0.0));
         assert_eq!(hof.len(), 2);
     }
 
@@ -212,8 +203,8 @@ mod tests {
         let mut hof = HallOfFame::new();
         let genes1 = [0.0_f64; 6];
         let genes2 = [0.1, 0.1, 0.1, 0.5, 0.5, 0.5];
-        hof.try_add(&genes1, -100.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        assert!(!hof.try_add(&genes2, -90.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+        hof.try_add(&genes1, -100.0, 0.0, 0.0, 0.0);
+        assert!(!hof.try_add(&genes2, -90.0, 0.0, 0.0, 0.0));
         assert_eq!(hof.len(), 1);
     }
 
@@ -224,8 +215,8 @@ mod tests {
         let mut hof = HallOfFame::new();
         let genes1 = [0.0_f64; 6];
         let genes2 = [0.1, 0.1, 0.1, 0.5, 0.5, 0.5];
-        hof.try_add(&genes1, -0.858, 0.0, 0.0, 0.0, 0.0, 0.0);
-        assert!(hof.try_add(&genes2, -0.990, 0.0, 0.0, 0.0, 0.0, 0.0));
+        hof.try_add(&genes1, -0.858, 0.0, 0.0, 0.0);
+        assert!(hof.try_add(&genes2, -0.990, 0.0, 0.0, 0.0));
         assert_eq!(hof.len(), 1, "niche should still hold a single entry");
         assert_eq!(
             hof.entries()[0].fitness,
@@ -240,7 +231,7 @@ mod tests {
         let mut hof = HallOfFame::with_capacity(3);
         for i in 0..5 {
             let genes = [i as f64, 0.0, 0.0, (i as f64) * 10.0, 0.0, 0.0];
-            hof.try_add(&genes, -(100.0 - i as f64 * 10.0), 0.0, 0.0, 0.0, 0.0, 0.0);
+            hof.try_add(&genes, -(100.0 - i as f64 * 10.0), 0.0, 0.0, 0.0);
         }
         assert_eq!(hof.len(), 3);
         let entries = hof.entries();
