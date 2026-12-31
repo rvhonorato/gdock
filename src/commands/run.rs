@@ -2,8 +2,8 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use flate2::write::GzEncoder;
 use flate2::Compression;
+use flate2::write::GzEncoder;
 
 use super::{inputs_of, or_exit, read_evaluator, read_or_exit, warn_about_unused_chains};
 use crate::api::{self, DockParams, DockRun};
@@ -122,25 +122,26 @@ fn evolve(
     let progress = reporting::new_progress_bar(params.max_generations);
     reporting::evolution_start(params.max_generations, params.population_size);
 
-    let on_generation = |gen: u64, pop: &population::Population, metrics: Option<&[Metrics]>| {
-        let best_idx = pop
-            .chromosomes
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| a.fitness.partial_cmp(&b.fitness).unwrap())
-            .map(|(idx, _)| idx)
-            .unwrap();
-        let best_fitness = pop.chromosomes[best_idx].fitness;
+    let on_generation =
+        |generation: u64, pop: &population::Population, metrics: Option<&[Metrics]>| {
+            let best_idx = pop
+                .chromosomes
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| a.fitness.partial_cmp(&b.fitness).unwrap())
+                .map(|(idx, _)| idx)
+                .unwrap();
+            let best_fitness = pop.chromosomes[best_idx].fitness;
 
-        progress.set_position(gen);
-        progress.set_message(reporting::progress_message(
-            debug_mode,
-            best_fitness,
-            metrics,
-            best_idx,
-            pop.get_mean_fitness(),
-        ));
-    };
+            progress.set_position(generation);
+            progress.set_message(reporting::progress_message(
+                debug_mode,
+                best_fitness,
+                metrics,
+                best_idx,
+                pop.get_mean_fitness(),
+            ));
+        };
 
     let dock_run = api::dock_with(
         receptor,

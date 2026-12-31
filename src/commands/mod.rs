@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::cif;
 use crate::evaluator::Evaluator;
 use crate::input::{Input, Reference};
-use crate::structure::{read_mmcif, read_structure, Molecule};
+use crate::structure::{Molecule, read_mmcif, read_structure};
 
 pub mod restraints;
 pub mod run;

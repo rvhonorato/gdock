@@ -6,7 +6,7 @@ resolver = "2"
 # One version for the core, the Python bindings and the wasm bindings.
 [workspace.package]
 version = "3.0.0"
-edition = "2021"
+edition = "2024"
 rust-version = "1.85"
 license = "0BSD"
 authors = ["Rodrigo V. Honorato <email@rvhonorato.me>"]

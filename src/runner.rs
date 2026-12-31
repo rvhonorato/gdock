@@ -217,9 +217,9 @@ mod tests {
             &mut rng,
             5,
             HALL_OF_FAME_MAX_SIZE,
-            |gen, pop| {
+            |generation, pop| {
                 for (i, c) in pop.chromosomes.iter().enumerate() {
-                    seen.insert((gen, i), c.genes.clone());
+                    seen.insert((generation, i), c.genes.clone());
                 }
             },
         );

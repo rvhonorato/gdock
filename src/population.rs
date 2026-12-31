@@ -5,9 +5,9 @@ use crate::ga;
 use crate::restraints;
 use crate::structure::Molecule;
 use core::cmp::Ordering;
+use rand::RngExt;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
-use rand::RngExt;
 #[cfg(feature = "parallel")]
 use rayon::iter::{IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator};
 

@@ -311,7 +311,7 @@ pub fn individuals_of(record: &Record, decoys: &[Decoy]) -> Vec<Individual> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{dock, DockParams};
+    use crate::api::{DockParams, dock};
     use crate::input::Input;
     use crate::record;
     use crate::structure::read_structure;
@@ -513,10 +513,12 @@ mod tests {
 
         assert_eq!(individuals.len(), decoys.len());
         for decoy in &decoys {
-            assert!(individuals
-                .iter()
-                .any(|i| i.entry.generation == decoy.entry.generation
-                    && i.entry.individual == decoy.entry.individual));
+            assert!(
+                individuals
+                    .iter()
+                    .any(|i| i.entry.generation == decoy.entry.generation
+                        && i.entry.individual == decoy.entry.individual)
+            );
         }
     }
 }

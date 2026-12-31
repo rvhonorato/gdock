@@ -3,7 +3,7 @@ use crate::input::Input;
 
 // These functions moved to `crate::restraints`, which also builds for wasm32.
 use crate::restraints::{
-    find_ambiguous_pairs, find_unambiguous_pairs, format_pairs, parse_tbl, Pair,
+    Pair, find_ambiguous_pairs, find_unambiguous_pairs, format_pairs, parse_tbl,
 };
 
 /// Generate restraints from interface contacts and print to stdout.

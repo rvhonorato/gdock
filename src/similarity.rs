@@ -30,11 +30,7 @@ impl Default for Thresholds {
 /// The shorter way round the circle between two angles, in radians.
 fn angular_difference(a: f64, b: f64) -> f64 {
     let diff = (a - b).abs();
-    if diff > PI {
-        2.0 * PI - diff
-    } else {
-        diff
-    }
+    if diff > PI { 2.0 * PI - diff } else { diff }
 }
 
 /// True when every gene of `a` is within the thresholds of `b`.

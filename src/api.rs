@@ -3,8 +3,8 @@
 //! The Python and WebAssembly crates call these functions, so that they do
 //! the same setup as the CLI `run` and `score` commands.
 
-use rand::rngs::StdRng;
 use rand::SeedableRng;
+use rand::rngs::StdRng;
 
 use crate::chromosome::Chromosome;
 use crate::constants::{self, EnergyWeights};
@@ -15,7 +15,7 @@ use crate::input::{Input, Reference};
 use crate::output::{self, Individual, RunInfo};
 use crate::population::Population;
 use crate::record::RunSummary;
-use crate::restraints::{create_ambiguous_restraints_from_pairs, Pair};
+use crate::restraints::{Pair, create_ambiguous_restraints_from_pairs};
 use crate::runner::run_ga;
 use crate::structure::Molecule;
 use crate::utils::position_ligand;
