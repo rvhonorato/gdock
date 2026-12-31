@@ -24,6 +24,11 @@ FONT = "system-ui, sans-serif"
 # The number of steps of the time axis of the curve
 TIME_TICKS = 6
 
+# The curve reads as the wait on one machine, not as core-seconds. The runs
+# used 30 cores, so the CPU time divides by this number. It assumes the work
+# scales with the cores, which nothing here measures.
+CORES = 8
+
 WIDTH = 640
 HEIGHT = 400
 Y_LABEL_X = 20
@@ -186,10 +191,10 @@ def axis_top(limit: float) -> tuple[int, int]:
 
 
 def curve_chart(title: str, minutes: list[float]) -> str:
-    """Draw the CPU time of every case as one rising curve.
+    """Draw the time of every case as one rising curve.
 
     Each step up is one case, so the curve reads as a sentence: this share of
-    the cases finished within this much CPU time.
+    the cases finished within this much time.
     """
     left, top, plot_width, plot_height = frame(60)
     base = top + plot_height
@@ -245,9 +250,10 @@ def curve_chart(title: str, minutes: list[float]) -> str:
             f'stroke="#ffffff" stroke-width="2" />'
         )
         # Below and right of the dot: the curve never goes there.
+        shown = f"{value:.1f}" if value < 10 else f"{value:.0f}"
         parts.append(
             f'<text x="{x + 9:.1f}" y="{y + 17:.1f}" font-size="12" '
-            f'fill="#1e293b">{label} {value:.0f} min</text>'
+            f'fill="#1e293b">{label} {shown} min</text>'
         )
 
     longer = sum(1 for value in minutes if value > x_max)
@@ -255,13 +261,14 @@ def curve_chart(title: str, minutes: list[float]) -> str:
         parts.append(
             f'<text x="{left + plot_width:.0f}" y="{top - 8}" font-size="11" '
             f'text-anchor="end" fill="{TEXT}">{longer} cases run longer than '
-            f"{x_max} min, up to {minutes[-1]:.0f}</text>"
+            f"{x_max} min, up to {minutes[-1]:.0f} min</text>"
         )
 
     parts.append(axis_line(left, base, left + plot_width, base))
     parts.append(
         f'<text x="{left + plot_width / 2:.0f}" y="{HEIGHT - 24}" font-size="12" '
-        f'text-anchor="middle" fill="{TEXT}">CPU minutes of one docking</text>'
+        f'text-anchor="middle" fill="{TEXT}">'
+        f"minutes of one docking, on {CORES} cores</text>"
     )
     parts.append(y_label("cases finished", top + plot_height / 2))
     return document(title, parts)
@@ -281,9 +288,10 @@ def plots_of(data: dict) -> dict[str, str]:
         ),
     }
 
-    minutes = [float(value) for value in timing.get("cpu_minutes", [])]
+    minutes = [float(value) / CORES for value in timing.get("cpu_minutes", [])]
     if minutes:
         files["plot_cpu_time.svg"] = curve_chart(
-            f"CPU time of one docking, gdock {version}", minutes
+            f"Benchmark 5.5: time of one docking on {CORES} cores, gdock {version}",
+            minutes,
         )
     return files
