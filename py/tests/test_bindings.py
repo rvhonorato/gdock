@@ -59,28 +59,22 @@ def atom_column(cif, item):
 
 def test_score():
     result = gdock.score(CIF, CIF, **CHAINS)
-    assert set(result.keys()) == {"vdw", "elec", "desolv", "clash", "total"}
+    assert set(result.keys()) == {"vdw", "desolv", "total"}
     for value in result.values():
         assert isinstance(value, float)
 
 
 def test_score_energy_weights():
     default = gdock.score(CIF, CIF, **CHAINS)
-    custom = gdock.score(
-        CIF, CIF, **CHAINS, w_vdw=0.0, w_elec=0.0, w_desolv=0.0, w_clash=0.0
-    )
+    custom = gdock.score(CIF, CIF, **CHAINS, w_vdw=0.0, w_desolv=0.0)
     assert custom["total"] == 0.0
     assert default["total"] != 0.0
 
 
-def test_score_total_includes_clash():
-    # The two CA atoms overlap, so the clash count is not zero.
-    overlapping = complex_cif(ligand_x=(0.5, 4.3))
-    with_clash = gdock.score(
-        overlapping, overlapping, **CHAINS, w_vdw=0.0, w_elec=0.0, w_desolv=0.0, w_clash=1.0
-    )
-    assert with_clash["clash"] > 0
-    assert with_clash["total"] == with_clash["clash"]
+def test_score_total_is_the_weighted_sum():
+    result = gdock.score(CIF, CIF, **CHAINS, w_vdw=0.4, w_desolv=3.4)
+    expected = 0.4 * result["vdw"] + 3.4 * result["desolv"]
+    assert result["total"] == pytest.approx(expected)
 
 
 def test_a_text_with_two_chains_needs_the_chains():
@@ -145,7 +139,7 @@ def test_select_model_fields():
     model = gdock.select(run_file())["models"][0]
     for key in ("model", "scoreRank", "generation", "individual"):
         assert isinstance(model[key], int)
-    for key in ("score", "vdw", "elec", "desolv", "air", "clash"):
+    for key in ("score", "vdw", "desolv", "air"):
         assert isinstance(model[key], float)
     assert isinstance(model["cif"], str)
     assert "clusterRank" in model
@@ -251,10 +245,8 @@ def test_select_needs_a_run_file():
 def test_run_energy_weights():
     weights = {
         "w_vdw": 1.0,
-        "w_elec": 0.5,
         "w_desolv": 2.0,
         "w_air": 0.1,
-        "w_clash": 3.0,
     }
     text = run(restraints=[("A.933", "B.6"), ("A.936", "B.8")], max_generations=3, seed=1, **weights)[
         "output"
