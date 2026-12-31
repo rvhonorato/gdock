@@ -8,19 +8,21 @@ shows them in its Benchmark section. The drawing needs no library.
 import html
 from typing import Iterable
 
-from common import CLASSES, LOWEST_CLASS
+from common import CLASSES
 
-# The colors of the DockQ classes, as the website uses them: one for the lowest
-# class, then one for each class of CLASSES, from the lowest limit up.
+# The greens of the website. The dark one draws the line a reader follows
+# first; the light one the second line, which is why both lines carry a name.
 PALETTE = ("#cccccc", "#c7e9c0", "#74c476", "#238b45")
-COLORS = dict(zip((LOWEST_CLASS, *(name for name, _ in CLASSES)), PALETTE))
-BAR_COLOR = PALETTE[2]
 AXIS = "#cbd5e1"
+GRID = "#e2e8f0"
+LINE_COLOR = PALETTE[3]
+SECOND_COLOR = PALETTE[2]
 TEXT = "#475569"
 FONT = "system-ui, sans-serif"
 
-# The DockQ of the lowest class that still counts as a hit
-ACCEPTABLE = CLASSES[0][1]
+
+# The number of steps of the time axis of the curve
+TIME_TICKS = 6
 
 WIDTH = 640
 HEIGHT = 400
@@ -65,89 +67,203 @@ def y_label(text: str, middle: float) -> str:
     )
 
 
-def bar_chart(title: str, bars: list[tuple[str, int, str]]) -> str:
-    """Draw a column chart. Each bar gives its label, its count and its color."""
+def steps(values: list[float], x_of, y_of, from_x: float) -> str:
+    """Give the path of a falling step curve: the share that reach each value.
+
+    `values` is sorted. Each case that drops out takes the line down by one
+    step, so the height at any x is the share of cases at or above it.
+    """
+    cases = len(values)
+    path = [f"M {x_of(from_x):.1f} {y_of(100):.1f}"]
+    for index, value in enumerate(values, start=1):
+        path.append(f"H {x_of(value):.1f}")
+        path.append(f"V {y_of(100 * (cases - index) / cases):.1f}")
+    return " ".join(path)
+
+
+def dockq_chart(title: str, top1: list[float], best: list[float]) -> str:
+    """Draw what share of the cases reach each DockQ, for both model choices.
+
+    The CAPRI classes hold one another: every high model is also medium and
+    acceptable. A falling curve says that by itself, and the three lines of the
+    class limits turn it into the three rates we quote.
+    """
     left, top, plot_width, plot_height = frame(60)
-    most = max((count for _, count, _ in bars), default=0) or 1
-    step = plot_width / len(bars) if bars else plot_width
+    base = top + plot_height
+    top1, best = sorted(top1), sorted(best)
+
+    def x_of(value: float) -> float:
+        return left + plot_width * value
+
+    def y_of(percent: float) -> float:
+        return base - plot_height * percent / 100
+
+    def share(values: list[float], limit: float) -> float:
+        return 100 * sum(1 for value in values if value >= limit) / len(values)
 
     parts = []
-    for index, (label, count, color) in enumerate(bars):
-        bar_height = plot_height * count / most
-        x = left + index * step + step * 0.15
-        y = top + plot_height - bar_height
+    for percent in (0, 25, 50, 75, 100):
+        y = y_of(percent)
         parts.append(
-            f'<rect x="{x:.1f}" y="{y:.1f}" width="{step * 0.7:.1f}" '
-            f'height="{bar_height:.1f}" fill="{color}" stroke="#94a3b8" '
-            f'stroke-width="0.5" />'
+            f'<line x1="{left}" y1="{y:.1f}" x2="{left + plot_width:.1f}" '
+            f'y2="{y:.1f}" stroke="{GRID}" />'
         )
         parts.append(
-            f'<text x="{x + step * 0.35:.1f}" y="{y - 6:.1f}" font-size="12" '
-            f'text-anchor="middle" fill="#1e293b">{count}</text>'
-        )
-        parts.append(
-            f'<text x="{x + step * 0.35:.1f}" y="{top + plot_height + 20:.1f}" '
-            f'font-size="12" text-anchor="middle" fill="{TEXT}">'
-            f"{html.escape(label)}</text>"
+            f'<text x="{left - 8}" y="{y + 4:.1f}" font-size="11" '
+            f'text-anchor="end" fill="{TEXT}">{percent}%</text>'
         )
 
+    for tick in range(0, 11, 2):
+        parts.append(
+            f'<text x="{x_of(tick / 10):.1f}" y="{base + 18:.0f}" font-size="11" '
+            f'text-anchor="middle" fill="{TEXT}">{tick / 10:.1f}</text>'
+        )
+
+    # The class limits, and what share of the best-scoring models reach each.
+    for name, limit in CLASSES:
+        x = x_of(limit)
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{top:.1f}" x2="{x:.1f}" y2="{base:.1f}" '
+            f'stroke="{AXIS}" stroke-dasharray="3 3" />'
+        )
+        # The name and the rate go together at the top. They stand on the side
+        # of the line that the curves leave free: while almost every case is
+        # still above the limit, the curves run through the top right.
+        rate = share(top1, limit)
+        side, anchor = (-5, "end") if rate > 90 else (5, "start")
+        for text, dy, size, weight in (
+            (html.escape(name), 11, 11, "400"),
+            (f"{rate:.1f}%", 27, 13, "600"),
+        ):
+            parts.append(
+                f'<text x="{x + side:.1f}" y="{top + dy:.0f}" font-size="{size}" '
+                f'font-weight="{weight}" text-anchor="{anchor}" '
+                f'fill="{"#1e293b" if weight == "600" else TEXT}">{text}</text>'
+            )
+        parts.append(
+            f'<circle cx="{x:.1f}" cy="{y_of(share(top1, limit)):.1f}" r="4" '
+            f'fill="{LINE_COLOR}" stroke="#ffffff" stroke-width="2" />'
+        )
+
+    for values, color, width in ((best, SECOND_COLOR, 2), (top1, LINE_COLOR, 2)):
+        parts.append(
+            f'<path d="{steps(values, x_of, y_of, 0)}" fill="none" '
+            f'stroke="{color}" stroke-width="{width}" />'
+        )
+
+    # Each line is named where the two are furthest apart: the label of the
+    # upper line goes above it, and the label of the lower line below it.
+    gap_x = 0.6
     parts.append(
-        axis_line(left, top + plot_height, left + plot_width, top + plot_height)
+        f'<text x="{x_of(gap_x) + 6:.1f}" y="{y_of(share(best, gap_x)) - 9:.1f}" '
+        f'font-size="12" fill="#1e293b">best of the five models</text>'
     )
-    parts.append(y_label("cases", top + plot_height / 2))
+    parts.append(
+        f'<text x="{x_of(gap_x) - 6:.1f}" y="{y_of(share(top1, gap_x)) + 15:.1f}" '
+        f'font-size="12" text-anchor="end" fill="#1e293b">best-scoring model</text>'
+    )
+
+    parts.append(axis_line(left, base, left + plot_width, base))
+    parts.append(
+        f'<text x="{left + plot_width / 2:.0f}" y="{HEIGHT - 24}" font-size="12" '
+        f'text-anchor="middle" fill="{TEXT}">DockQ</text>'
+    )
+    parts.append(y_label("cases at or above", top + plot_height / 2))
     return document(title, parts)
 
 
-def scatter_chart(title: str, cases: list[dict]) -> str:
-    """Draw the best DockQ of each case against its run time."""
-    points = [
-        (float(case["time_s"]), float(case["best_dockq"]), str(case["category"]))
-        for case in cases
-        if case.get("time_s") is not None
-    ]
-    left, top, plot_width, plot_height = frame(70)
-    longest = max((time for time, _, _ in points), default=0) or 1
+def axis_top(limit: float) -> tuple[int, int]:
+    """Give the end of the time axis and its step, both round numbers.
+
+    The axis holds `limit`, which is the 95th percentile: a few long cases stay
+    outside, and the plot says how many. Without that, one case of six hours
+    would squeeze every other case into the first centimeter.
+    """
+    for step in (1, 2, 5, 10, 15, 20, 30, 60, 120, 300, 600):
+        if step * TIME_TICKS >= limit:
+            return step * TIME_TICKS, step
+    return 1200 * TIME_TICKS, 1200
+
+
+def curve_chart(title: str, minutes: list[float]) -> str:
+    """Draw the CPU time of every case as one rising curve.
+
+    Each step up is one case, so the curve reads as a sentence: this share of
+    the cases finished within this much CPU time.
+    """
+    left, top, plot_width, plot_height = frame(60)
+    base = top + plot_height
+    cases = len(minutes)
+    percentile_95 = minutes[min(cases - 1, int(cases * 0.95))] if minutes else 1
+    x_max, x_step = axis_top(percentile_95)
+
+    def x_of(value: float) -> float:
+        return left + plot_width * value / x_max
+
+    def y_of(percent: float) -> float:
+        return base - plot_height * percent / 100
 
     parts = []
-    # The DockQ scale of the left side
-    for tick in (0.0, 0.25, 0.5, 0.75, 1.0):
-        y = top + plot_height - plot_height * tick
+    for percent in (0, 25, 50, 75, 100):
+        y = y_of(percent)
         parts.append(
-            axis_line(left - 4, y, left, y)
-            + f'<text x="{left - 8}" y="{y + 4:.1f}" font-size="11" '
-            f'text-anchor="end" fill="{TEXT}">{tick:.2f}</text>'
+            f'<line x1="{left}" y1="{y:.1f}" x2="{left + plot_width:.1f}" '
+            f'y2="{y:.1f}" stroke="{GRID}" />'
+        )
+        parts.append(
+            f'<text x="{left - 8}" y="{y + 4:.1f}" font-size="11" '
+            f'text-anchor="end" fill="{TEXT}">{percent}%</text>'
         )
 
-    # The limit of an acceptable model
-    y_limit = top + plot_height - plot_height * ACCEPTABLE
-    parts.append(
-        f'<line x1="{left}" y1="{y_limit:.1f}" x2="{left + plot_width}" '
-        f'y2="{y_limit:.1f}" stroke="#94a3b8" stroke-dasharray="4 4" />'
-    )
-    parts.append(
-        f'<text x="{left + 6}" y="{y_limit - 6:.1f}" font-size="11" '
-        f'fill="{TEXT}">acceptable, DockQ {ACCEPTABLE}</text>'
-    )
-    for time, dockq, category in points:
-        x = left + plot_width * time / longest
-        y = top + plot_height - plot_height * min(dockq, 1.0)
+    for tick in range(0, x_max + 1, x_step):
         parts.append(
-            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" '
-            f'fill="{COLORS[category]}" fill-opacity="0.8" '
-            f'stroke="#64748b" stroke-width="0.5" />'
+            f'<text x="{x_of(tick):.1f}" y="{base + 18:.0f}" font-size="11" '
+            f'text-anchor="middle" fill="{TEXT}">{tick}</text>'
         )
 
+    # One horizontal run to the time of the next case, then one step up.
+    path = [f"M {x_of(0):.1f} {y_of(0):.1f}"]
+    for index, value in enumerate(minutes, start=1):
+        if value > x_max:
+            break
+        path.append(f"H {x_of(value):.1f}")
+        path.append(f"V {y_of(100 * index / cases):.1f}")
     parts.append(
-        axis_line(left, top + plot_height, left + plot_width, top + plot_height)
-        + axis_line(left, top, left, top + plot_height)
-        + f'<text x="{left}" y="{top + plot_height + 20:.0f}" font-size="12" '
-        f'fill="{TEXT}" text-anchor="middle">0</text>'
-        f'<text x="{left + plot_width:.0f}" y="{top + plot_height + 20:.0f}" '
-        f'font-size="12" fill="{TEXT}" text-anchor="middle">{longest:.0f}</text>'
-        f'<text x="{left + plot_width / 2:.0f}" y="{HEIGHT - 18}" font-size="12" '
-        f'fill="{TEXT}" text-anchor="middle">run time (s)</text>'
-        + y_label("best DockQ", top + plot_height / 2)
+        f'<path d="{" ".join(path)}" fill="none" stroke="{LINE_COLOR}" '
+        f'stroke-width="2" />'
     )
+
+    for percent, label in ((50, "half finish by"), (90, "9 in 10 by")):
+        value = minutes[min(cases - 1, round(cases * percent / 100) - 1)]
+        x, y = x_of(value), y_of(percent)
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{base:.1f}" x2="{x:.1f}" y2="{y:.1f}" '
+            f'stroke="{TEXT}" stroke-width="1" stroke-dasharray="3 3" />'
+        )
+        parts.append(
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="{LINE_COLOR}" '
+            f'stroke="#ffffff" stroke-width="2" />'
+        )
+        # Below and right of the dot: the curve never goes there.
+        parts.append(
+            f'<text x="{x + 9:.1f}" y="{y + 17:.1f}" font-size="12" '
+            f'fill="#1e293b">{label} {value:.0f} min</text>'
+        )
+
+    longer = sum(1 for value in minutes if value > x_max)
+    if longer:
+        parts.append(
+            f'<text x="{left + plot_width:.0f}" y="{top - 8}" font-size="11" '
+            f'text-anchor="end" fill="{TEXT}">{longer} cases run longer than '
+            f"{x_max} min, up to {minutes[-1]:.0f}</text>"
+        )
+
+    parts.append(axis_line(left, base, left + plot_width, base))
+    parts.append(
+        f'<text x="{left + plot_width / 2:.0f}" y="{HEIGHT - 24}" font-size="12" '
+        f'text-anchor="middle" fill="{TEXT}">CPU minutes of one docking</text>'
+    )
+    parts.append(y_label("cases finished", top + plot_height / 2))
     return document(title, parts)
 
 
@@ -156,25 +272,18 @@ def plots_of(data: dict) -> dict[str, str]:
     version = data["version"]
     timing = data.get("timing") or {}
 
-    bands = [
-        (str(band["label"]), int(band["cases"]), COLORS[str(band["label"])])
-        for band in data["dockq_bands"]
-    ]
+    cases = data["complexes"]
     files = {
-        "plot_dockq_categories.svg": bar_chart(
-            f"DockQ of the best model, gdock {version}", bands
-        ),
-        "plot_dockq_vs_time.svg": scatter_chart(
-            f"DockQ against run time, gdock {version}", data["complexes"]
+        "plot_dockq.svg": dockq_chart(
+            f"Quality of the models, gdock {version}",
+            [float(case["top1_dockq"]) for case in cases],
+            [float(case["best_dockq"]) for case in cases],
         ),
     }
 
-    histogram = [
-        (str(bar["label"]), int(bar["cases"]), BAR_COLOR)
-        for bar in timing.get("histogram", [])
-    ]
-    if histogram:
-        files["plot_timing_histogram.svg"] = bar_chart(
-            f"Run time, gdock {version}", histogram
+    minutes = [float(value) for value in timing.get("cpu_minutes", [])]
+    if minutes:
+        files["plot_cpu_time.svg"] = curve_chart(
+            f"CPU time of one docking, gdock {version}", minutes
         )
     return files

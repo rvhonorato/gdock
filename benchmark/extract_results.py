@@ -11,7 +11,8 @@ Usage: benchmark.py extract
 
 Output:
   results/<version>/results.csv: one row for each model of each case.
-  results/<version>/summary.csv: one row for each case, with its best DockQ.
+  results/<version>/summary.csv: one row for each case, with the DockQ of its
+    best-scoring model and of its best model.
 """
 
 import shutil
@@ -99,23 +100,35 @@ CREATE TABLE results AS
 """
 
 
+def class_of(column: str) -> str:
+    """Give the SQL that names the DockQ class of one column."""
+    limits = " ".join(
+        f"WHEN {column} >= {limit} THEN \'{name}\'" for name, limit in reversed(CLASSES)
+    )
+    return f"CASE {limits} ELSE \'{LOWEST_CLASS}\' END"
+
+
 def write_query(directory: Path) -> str:
     """Give the SQL that writes the two output files from the results view."""
-    category = " ".join(
-        f"WHEN max(dockq) >= {limit} THEN '{name}'" for name, limit in reversed(CLASSES)
-    )
     return f"""
 COPY (SELECT * FROM results
       ORDER BY complex, CAST(regexp_extract(model, '[0-9]+') AS BIGINT))
   TO '{directory}/results.csv' (HEADER, DELIMITER ',');
 COPY (
-  SELECT complex,
-         count(*) AS models,
-         max(dockq) AS best_dockq,
-         CASE {category} ELSE '{LOWEST_CLASS}' END AS category,
-         any_value(generations_run) AS generations_run,
-         any_value(converged_early) AS converged_early
-  FROM results GROUP BY complex ORDER BY complex
+  SELECT complex, models, best_dockq, top1_dockq,
+         {class_of("best_dockq")} AS category,
+         {class_of("top1_dockq")} AS top1_category,
+         generations_run, converged_early
+  FROM (
+    SELECT complex,
+           count(*) AS models,
+           max(dockq) AS best_dockq,
+           -- The model the user reads first: the best score, not the best DockQ.
+           arg_min(dockq, score) AS top1_dockq,
+           any_value(generations_run) AS generations_run,
+           any_value(converged_early) AS converged_early
+    FROM results GROUP BY complex
+  ) ORDER BY complex
 ) TO '{directory}/summary.csv' (HEADER, DELIMITER ',');
 """
 
