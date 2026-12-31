@@ -1,4 +1,6 @@
+import ast
 import gzip
+import inspect
 from pathlib import Path
 
 import pytest
@@ -350,3 +352,19 @@ def test_contacts_and_cluster_contacts():
     assert len(clusters) == 1
     assert clusters[0]["members"] == [0, 1]
     assert clusters[0]["size"] == 2
+
+
+def test_the_type_stub_matches_the_module():
+    # Nothing else reads the stub, so a renamed function goes unnoticed there.
+    stub = Path(gdock.__file__).with_name("_internal.pyi")
+    tree = ast.parse(stub.read_text(encoding="utf-8"))
+    declared = {
+        node.name: [arg.arg for arg in node.args.args]
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+    }
+    actual = {
+        name: list(inspect.signature(getattr(gdock, name)).parameters)
+        for name in gdock.__all__
+    }
+    assert declared == actual

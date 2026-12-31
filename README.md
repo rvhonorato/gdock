@@ -744,7 +744,7 @@ await init();
 // The functions take mmCIF text. Give the chains if a text has more than one.
 console.log(list_chains(complexCif)); // ["A", "B"]
 
-const scores = score_structures(complexCif, complexCif, ["A"], ["B"], 1.0, 0.0, 0.06);
+const scores = score_structures(complexCif, complexCif, ["A"], ["B"], 1.0, 0.06);
 console.log(scores.total);
 
 const pairs = JSON.stringify([["A.933", "B.6"], ["A.936", "B.8"]]);

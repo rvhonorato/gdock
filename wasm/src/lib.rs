@@ -320,8 +320,7 @@ pub fn generate_restraints(
 /// Parse the text of a HADDOCK AIR `.tbl` file.
 ///
 /// The segid of each residue is its chain, so the caller gives the chains of
-/// each partner, separated by commas. Returns an array of `["A.3", "B.6"]`
-/// pairs.
+/// each partner. Returns an array of `["A.3", "B.6"]` pairs.
 #[wasm_bindgen]
 pub fn tbl_to_pairs(
     tbl: &str,
