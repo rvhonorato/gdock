@@ -379,7 +379,7 @@ pub fn to_models_cif(
 /// The scores in `_ma_qa_metric_global` are copies of the `_gdock_individual`
 /// values, so that a ModelCIF reader finds them in the standard place.
 mod modelcif {
-    use super::{optional, text, Decoy, Value, DECOYS_DATA};
+    use super::{DECOYS_DATA, Decoy, Value, optional, text};
     use crate::cif::{self, Dictionary, GDOCK_SOFTWARE_ID};
     use crate::evaluator::Metrics;
     use crate::hall_of_fame::HallOfFameEntry;
@@ -995,12 +995,18 @@ mod tests {
             set(column("atom_site", "pdbx_PDB_model_num")),
             set(column("ma_model_list", "ordinal_id"))
         );
-        assert!(set(column("ma_software_group", "software_id"))
-            .is_subset(&set(column("software", "pdbx_ordinal"))));
-        assert!(set(column("ma_protocol_step", "software_group_id"))
-            .is_subset(&set(column("ma_software_group", "group_id"))));
-        assert!(set(column("ma_software_parameter", "group_id"))
-            .is_subset(&set(column("ma_software_group", "parameter_group_id"))));
+        assert!(
+            set(column("ma_software_group", "software_id"))
+                .is_subset(&set(column("software", "pdbx_ordinal")))
+        );
+        assert!(
+            set(column("ma_protocol_step", "software_group_id"))
+                .is_subset(&set(column("ma_software_group", "group_id")))
+        );
+        assert!(
+            set(column("ma_software_parameter", "group_id"))
+                .is_subset(&set(column("ma_software_group", "parameter_group_id")))
+        );
 
         // Each model points to the decoys dataset.
         let data_ids = column("ma_data", "id");

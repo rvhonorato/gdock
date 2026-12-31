@@ -95,8 +95,9 @@ of the run, not the models. Write the models from it:
 gdock select gdock_run_20261222T134334Z.cif.gz
 ```
 
-Most docking runs complete in ~15 seconds on standard hardware. A selection
-takes under a second, so you can try other criteria on the same run.
+This example takes seconds. On Benchmark 5.5, half of the 271 cases finish
+within 2.4 minutes on 8 cores, and 9 in 10 within 8 minutes. A selection takes
+under a second, so you can try other criteria on the same run.
 
 ## Usage
 

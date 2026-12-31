@@ -1,8 +1,8 @@
 /// This module contains the genetic algorithm implementation.
 use super::constants::CROSSOVER_RATE;
 use crate::chromosome::Chromosome;
-use rand::rngs::StdRng;
 use rand::RngExt;
+use rand::rngs::StdRng;
 
 pub fn crossover(
     rng: &mut StdRng,

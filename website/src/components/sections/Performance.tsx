@@ -1,13 +1,18 @@
+// gdock 3.0.0 on Benchmark 5.5, 271 cases, restraints from the bound reference.
+// These are the rates of the best-scoring model, the one a single prediction
+// gives. See benchmark/results/v3.0.0/benchmark.json.
 const benchmarkStats = [
-  { value: '95.9%', label: 'Success rate', description: 'DockQ ≥ 0.23 (acceptable quality)' },
-  { value: '55.7%', label: 'Medium quality', description: 'DockQ ≥ 0.49' },
-  { value: '3.7%', label: 'High quality', description: 'DockQ ≥ 0.80' },
+  { value: '99.3%', label: 'Success rate', description: 'DockQ ≥ 0.23 (acceptable quality)' },
+  { value: '80.4%', label: 'Medium quality', description: 'DockQ ≥ 0.49' },
+  { value: '35.1%', label: 'High quality', description: 'DockQ ≥ 0.80' },
 ]
 
+// The median, the 95th percentile and the longest case of the CPU time,
+// divided by 8 cores.
 const timingStats = [
-  { value: '~15s', label: 'Median runtime' },
-  { value: '56%', label: 'Within 20 seconds' },
-  { value: '<2min', label: '95th percentile' },
+  { value: '2.4 min', label: 'median' },
+  { value: '12 min', label: 'slowest 5%' },
+  { value: '44 min', label: 'longest case' },
 ]
 
 const dockqLegend = [
@@ -25,8 +30,8 @@ export function Performance() {
           Benchmark
         </h2>
         <p className="text-slate-600 dark:text-slate-400 text-center mb-12 max-w-2xl mx-auto">
-          Benchmarked on the Protein-Protein Docking Benchmark v5, gdock achieves
-          high success rates with minimal computational cost.
+          Benchmarked on the Protein-Protein Docking Benchmark 5.5, all 271 complexes,
+          with restraints taken from the interface of the reference complex.
         </p>
 
         {/* Stats */}
@@ -53,23 +58,32 @@ export function Performance() {
         <div className="space-y-8 max-w-2xl mx-auto mb-12">
           <div className="bg-white border border-slate-200 dark:border-slate-700 rounded-lg p-4">
             <img
-              src="/images/plot_dockq_categories.svg"
-              alt="DockQ quality categories distribution across benchmark"
-              width={432}
-              height={360}
+              src="/images/plot_dockq.svg"
+              alt="Share of the cases that reach each DockQ, for the best-scoring model and for the best of the five"
+              width={640}
+              height={400}
               loading="lazy"
               className="w-full h-auto"
             />
+            <p className="text-xs text-slate-400 dark:text-slate-500 mt-2 text-center">
+              The classes hold one another: every high model is also medium and
+              acceptable. The lower line is the model you read first, the upper one the
+              best of the five that <code>select</code> writes.
+            </p>
           </div>
           <div className="bg-white border border-slate-200 dark:border-slate-700 rounded-lg p-4">
             <img
-              src="/images/plot_timing_histogram.svg"
-              alt="Histogram of docking runtime across benchmark"
-              width={576}
-              height={360}
+              src="/images/plot_cpu_time.svg"
+              alt="Curve of the time of each docking on 8 cores, across the benchmark"
+              width={640}
+              height={400}
               loading="lazy"
               className="w-full h-auto"
             />
+            <p className="text-xs text-slate-400 dark:text-slate-500 mt-2 text-center">
+              Each step up is one case. Half of the 271 cases finish within 2.4 minutes
+              and 9 in 10 within 8 minutes, on 8 cores.
+            </p>
           </div>
         </div>
 
@@ -78,7 +92,7 @@ export function Performance() {
           {/* Timing */}
           <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-8">
             <h3 className="text-base font-heading font-semibold text-slate-900 dark:text-slate-100 mb-6 text-center">
-              Runtime Performance
+              Runtime, on 8 cores
             </h3>
             <div className="grid grid-cols-3 gap-4">
               {timingStats.map(stat => (
@@ -93,7 +107,7 @@ export function Performance() {
               ))}
             </div>
             <p className="text-center text-xs text-slate-400 dark:text-slate-500 mt-6">
-              Tested on standard computational hardware. Actual performance may vary based on protein size and complexity.
+              All 271 cases of the benchmark. A larger complex takes longer.
             </p>
           </div>
 
@@ -103,8 +117,8 @@ export function Performance() {
               About DockQ
             </h3>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
-              DockQ is a continuous quality measure for protein docking models, combining interface RMSD,
-              ligand RMSD, and fraction of native contacts into a single score between 0 and 1.
+              DockQ grades a docking model from 0 to 1. It mixes the interface RMSD,
+              the ligand RMSD and the fraction of native contacts.
             </p>
             <div className="flex flex-col gap-2 text-sm">
               {dockqLegend.map(item => (

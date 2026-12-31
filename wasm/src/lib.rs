@@ -10,7 +10,7 @@ use gdock::record;
 use gdock::restraints::{find_ambiguous_pairs, find_unambiguous_pairs, parse_tbl};
 use gdock::runner::Decoy;
 use gdock::select as selector;
-use gdock::structure::{combine_molecules, Molecule};
+use gdock::structure::{Molecule, combine_molecules};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
@@ -311,7 +311,7 @@ pub fn generate_restraints(
         other => {
             return Err(JsValue::from_str(&format!(
                 "mode must be 'ambig' or 'unambig', got '{other}'"
-            )))
+            )));
         }
     };
     to_js(&gdock::restraints::pairs_to_names(&pairs))
@@ -585,11 +585,13 @@ mod tests {
             json(tbl_to_pairs(tbl, vec!["A".to_string()], vec!["B".to_string()]).unwrap()),
             serde_json::json!([["A.1", "B.2"]])
         );
-        assert!(tbl_to_pairs(
-            "assign (resid 1 and segid A) 2.0 2.0 0.0",
-            vec!["A".to_string()],
-            vec!["B".to_string()]
-        )
-        .is_err());
+        assert!(
+            tbl_to_pairs(
+                "assign (resid 1 and segid A) 2.0 2.0 0.0",
+                vec!["A".to_string()],
+                vec!["B".to_string()]
+            )
+            .is_err()
+        );
     }
 }

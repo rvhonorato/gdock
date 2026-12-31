@@ -6,7 +6,7 @@ use super::or_exit;
 use crate::output;
 use crate::record::Record;
 use crate::reporting;
-use crate::select::{select, Selection};
+use crate::select::{Selection, select};
 
 pub struct SelectConfig {
     /// The run file, `.cif` or `.cif.gz`.

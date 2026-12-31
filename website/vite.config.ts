@@ -83,8 +83,8 @@ export default defineConfig({
         },
       },
       {
-        // Browser environment: tests that need real WASM + DOM
-        plugins: [react(), complexFixture()],
+        // Browser environment: tests that need real WASM + DOM.
+        // Since Vitest 5 an inline project inherits the plugins of this file.
         optimizeDeps: {
           // Keep gdock-wasm unoptimized so import.meta.url points to the real
           // node_modules path and Vite can serve the .wasm file next to it.

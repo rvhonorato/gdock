@@ -224,7 +224,7 @@ export function MolstarViewer({ receptorCif, ligandCif, height = 480, restraintP
 
     load();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, receptorCif, ligandCif]); // restraintPairs intentionally omitted — fixed at load time
+  }, [ready, receptorCif, ligandCif]); // restraintPairs intentionally omitted: fixed at load time
 
   return (
     <div

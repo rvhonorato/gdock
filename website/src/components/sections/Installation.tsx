@@ -1,4 +1,5 @@
 import { CodeBlock } from '../ui/CodeBlock'
+import { withCode } from '../ui/CodeText'
 
 const steps = [
   {
@@ -17,25 +18,22 @@ const steps = [
         >
           Install it here
         </a>{' '}
-        — takes about a minute.
+        (about a minute).
       </p>
     ),
   },
   {
     number: 2,
     title: 'Prepare your input',
-    description: 'You need the receptor and the ligand in mmCIF format, from one file or two, and residue restraints indicating which residues should be in contact.',
+    description: 'You need the receptor and the ligand in mmCIF format, from one file or two, and the residue pairs that should touch. If you have a solved complex of the two, `gdock restraints` reads the pairs from it.',
     code: `# Download a complex from the PDB: chain A is the receptor, chain B is the ligand
-curl -sL https://files.rcsb.org/download/2OOB.cif -o 2oob.cif
-
-# Restraints format: receptor:ligand pairs, each residue as CHAIN.NUMBER
-# Example: A.933:B.6,A.936:B.8,A.940:B.42,A.941:B.44,A.946:B.45,A.950:B.46`,
+curl -sL https://files.rcsb.org/download/2OOB.cif -o 2oob.cif`,
     note: null,
   },
   {
     number: 3,
-    title: 'Run docking',
-    description: 'Execute gdock with your structures and restraints. Most runs complete in ~15 seconds.',
+    title: 'Run the docking',
+    description: 'Run gdock on your two structures and the restraints. It writes one run file in the current directory, `gdock_run_<timestamp>.cif.gz` with the time in UTC, which holds the settings, both inputs and every individual of every generation. This example takes seconds; a large complex takes minutes. Use `-o` to write somewhere else.',
     code: `gdock run \\
   --receptor 2oob.cif:A \\
   --ligand 2oob.cif:B \\
@@ -44,13 +42,17 @@ curl -sL https://files.rcsb.org/download/2OOB.cif -o 2oob.cif
   },
   {
     number: 4,
-    title: 'Analyze results',
-    description: 'gdock writes one mmCIF file with the cluster centres, the five best models by score, and the full trace of the run.',
-    code: `# Models, scores and every individual of the run
-output.cif
+    title: 'Write the models',
+    description: 'The run holds no model. `gdock select` writes them from the run file in under a second. Run it again on the same file with other criteria: each run overwrites `models.cif`.',
+    code: `# Use the file name that the run printed
+gdock select gdock_run_<timestamp>.cif.gz
+# -> models.cif, the five best models by score
 
-# View the models
-pymol output.cif`,
+# Or one model per cluster
+gdock select gdock_run_<timestamp>.cif.gz --criterion cluster
+
+# View them
+pymol models.cif`,
     note: null,
   },
 ]
@@ -63,7 +65,7 @@ export function Installation() {
           Installation
         </h2>
         <p className="text-slate-600 dark:text-slate-400 text-center mb-12 max-w-2xl mx-auto">
-          Install gdock via <code className="text-sm bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">cargo install</code> or build from source. Requires Rust 1.85 or later.
+          From nothing to five docked models, in four steps.
         </p>
 
         <div className="space-y-0">
@@ -85,7 +87,7 @@ export function Installation() {
                   {step.title}
                 </h3>
                 <p className="text-slate-600 dark:text-slate-400 text-sm mb-4">
-                  {step.description}
+                  {withCode(step.description)}
                 </p>
                 <CodeBlock code={step.code} language="bash" />
                 {step.note}

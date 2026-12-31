@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
-use crate::structure::{assign_parameters, element_from_name, Atom, Molecule};
+use crate::structure::{Atom, Molecule, assign_parameters, element_from_name};
 
 /// An error from [`parse`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,7 +274,7 @@ pub fn parse(text: &str) -> Result<Vec<Block<'_>>, ParseError> {
                                 Some(n) if n.eq_ignore_ascii_case(category) => {}
                                 Some(n) => {
                                     return Err(lexer
-                                        .error(format!("the loop of {n} also has the tag {tag}")))
+                                        .error(format!("the loop of {n} also has the tag {tag}")));
                                 }
                             }
                             items.push(item);

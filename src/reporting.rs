@@ -4,7 +4,7 @@ use colored::*;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::path::Path;
 
-use crate::constants::{EnergyWeights, CONVERGENCE_THRESHOLD, CONVERGENCE_WINDOW};
+use crate::constants::{CONVERGENCE_THRESHOLD, CONVERGENCE_WINDOW, EnergyWeights};
 use crate::evaluator::Metrics;
 use crate::record::Record;
 use crate::runner::Decoy;

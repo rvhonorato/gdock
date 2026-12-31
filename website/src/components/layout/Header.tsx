@@ -7,6 +7,7 @@ const navLinks = [
   { href: '#algorithm', label: 'Algorithm' },
   { href: '#performance', label: 'Benchmark' },
   { href: '#cli', label: 'Reference' },
+  { href: '#changelog', label: 'Changelog' },
   { href: '#citation', label: 'Citation' },
 ]
 

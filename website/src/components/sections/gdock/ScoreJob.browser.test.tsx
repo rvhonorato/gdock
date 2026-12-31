@@ -32,7 +32,7 @@ function valueCells(container: HTMLElement) {
 describe('ScoreJob (real WASM)', () => {
   it('renders description and upload areas', () => {
     const { container } = render(<ScoreJob />);
-    expect(within(container).getByText(/upload a receptor and ligand mmcif/i)).toBeInTheDocument();
+    expect(within(container).getByText(/upload a receptor and a ligand in mmcif/i)).toBeInTheDocument();
     expect(within(container).getByText('Receptor')).toBeInTheDocument();
     expect(within(container).getByText('Ligand')).toBeInTheDocument();
   });
@@ -59,7 +59,7 @@ describe('ScoreJob (real WASM)', () => {
   it('shows Mol* viewer container after a chain is chosen', async () => {
     const user = userEvent.setup();
     const { container } = render(<ScoreJob />);
-    // MolstarViewer renders a div with an explicit height style — absent before any upload
+    // MolstarViewer renders a div with an explicit height style, absent before any upload
     expect(container.querySelector('div[style*="height"]')).toBeNull();
     await uploadChain(user, container, 'Receptor', 'A');
     await waitFor(() =>
@@ -72,7 +72,7 @@ describe('ScoreJob (real WASM)', () => {
     const { container } = render(<ScoreJob />);
     await uploadBoth(user, container);
 
-    // Wait for the results table — WASM initialises on first call
+    // Wait for the results table: WASM initialises on first call
     await within(container).findByText('VDW', {}, { timeout: 15000 });
 
     expect(within(container).getByText('Desolvation')).toBeInTheDocument();

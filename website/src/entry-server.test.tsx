@@ -14,7 +14,7 @@ describe('prerender', () => {
   })
 
   it('has all the sections', () => {
-    for (const id of ['gdock', 'algorithm', 'performance', 'installation', 'cli']) {
+    for (const id of ['gdock', 'algorithm', 'performance', 'installation', 'cli', 'changelog']) {
       expect(html).toContain(`id="${id}"`)
     }
   })
