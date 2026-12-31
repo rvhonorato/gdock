@@ -13,7 +13,7 @@ use gdock::record;
 use gdock::restraints::{find_ambiguous_pairs, find_unambiguous_pairs, parse_tbl};
 use gdock::runner::Decoy;
 use gdock::select as selector;
-use gdock::structure::{combine_molecules, Molecule};
+use gdock::structure::{Molecule, combine_molecules};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -367,7 +367,7 @@ fn generate_restraints(
         other => {
             return Err(PyValueError::new_err(format!(
                 "mode must be 'ambig' or 'unambig', got '{other}'"
-            )))
+            )));
         }
     };
     Ok(gdock::restraints::pairs_to_names(&pairs))
@@ -475,8 +475,8 @@ fn _internal(m: &Bound<'_, PyModule>) -> PyResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pyo3::types::PyList;
     use pyo3::Python;
+    use pyo3::types::PyList;
 
     /// Two CA atoms in chain A, two in chain B.
     const COMPLEX_CIF: &str = "data_test
