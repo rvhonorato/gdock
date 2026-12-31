@@ -20,7 +20,7 @@ lookup, the logging) and `cli.py` (the subcommands).
 |------|-----|
 | `cargo` | `build`, which compiles the binaries |
 | [`gemmi`](https://pypi.org/project/gemmi/) | the PDB to mmCIF conversion of both prepare steps |
-| [`duckdb`](https://duckdb.org) (the CLI) | the benchmark extract step, with the `mmcif` community extension |
+| [`duckdb`](https://duckdb.org) (the CLI) | the benchmark extract step; it installs the `mmcif` community extension itself on the first run, which needs the network once |
 | [`numpy`](https://pypi.org/project/numpy/) | the grid search |
 
 A step imports its module only when it runs, so a missing package stops that
