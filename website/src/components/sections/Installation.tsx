@@ -35,7 +35,7 @@ curl -sL https://files.rcsb.org/download/2OOB.cif -o 2oob.cif
   {
     number: 3,
     title: 'Run docking',
-    description: 'Execute gdock with your structures and restraints. Most runs complete in ~15 seconds.',
+    description: 'Execute gdock with your structures and restraints. Most runs take a few minutes on a laptop.',
     code: `gdock run \\
   --receptor 2oob.cif:A \\
   --ligand 2oob.cif:B \\

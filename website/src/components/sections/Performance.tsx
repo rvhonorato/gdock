@@ -1,13 +1,18 @@
+// gdock 3.0.0 on Benchmark 5.5, 271 cases, restraints from the bound reference.
+// These are the rates of the best-scoring model, the one a single prediction
+// gives. See benchmark/results/v3.0.0/benchmark.json.
 const benchmarkStats = [
-  { value: '95.9%', label: 'Success rate', description: 'DockQ ≥ 0.23 (acceptable quality)' },
-  { value: '55.7%', label: 'Medium quality', description: 'DockQ ≥ 0.49' },
-  { value: '3.7%', label: 'High quality', description: 'DockQ ≥ 0.80' },
+  { value: '99.3%', label: 'Success rate', description: 'DockQ ≥ 0.23 (acceptable quality)' },
+  { value: '80.4%', label: 'Medium quality', description: 'DockQ ≥ 0.49' },
+  { value: '35.1%', label: 'High quality', description: 'DockQ ≥ 0.80' },
 ]
 
+// A docking is parallel, so the same work takes less time on more cores. The
+// median run is 1170 seconds of CPU time, which is what these divide.
 const timingStats = [
-  { value: '~15s', label: 'Median runtime' },
-  { value: '56%', label: 'Within 20 seconds' },
-  { value: '<2min', label: '95th percentile' },
+  { value: '2.4 min', label: 'Median, 8 cores' },
+  { value: '39 s', label: 'Median, 30 cores' },
+  { value: '3.2 min', label: '95th percentile, 30 cores' },
 ]
 
 const dockqLegend = [
@@ -25,8 +30,8 @@ export function Performance() {
           Benchmark
         </h2>
         <p className="text-slate-600 dark:text-slate-400 text-center mb-12 max-w-2xl mx-auto">
-          Benchmarked on the Protein-Protein Docking Benchmark v5, gdock achieves
-          high success rates with minimal computational cost.
+          Benchmarked on the Protein-Protein Docking Benchmark 5.5, all 271 complexes,
+          with restraints taken from the interface of the reference complex.
         </p>
 
         {/* Stats */}
@@ -53,23 +58,33 @@ export function Performance() {
         <div className="space-y-8 max-w-2xl mx-auto mb-12">
           <div className="bg-white border border-slate-200 dark:border-slate-700 rounded-lg p-4">
             <img
-              src="/images/plot_dockq_categories.svg"
-              alt="DockQ quality categories distribution across benchmark"
-              width={432}
-              height={360}
+              src="/images/plot_dockq.svg"
+              alt="Share of the cases that reach each DockQ, for the best-scoring model and for the best of the five"
+              width={640}
+              height={400}
               loading="lazy"
               className="w-full h-auto"
             />
+            <p className="text-xs text-slate-400 dark:text-slate-500 mt-2 text-center">
+              The classes hold one another: every high model is also medium and
+              acceptable. The lower line is the model you read first, the upper one the
+              best of the five that <code>select</code> writes.
+            </p>
           </div>
           <div className="bg-white border border-slate-200 dark:border-slate-700 rounded-lg p-4">
             <img
-              src="/images/plot_timing_histogram.svg"
-              alt="Histogram of docking runtime across benchmark"
-              width={576}
-              height={360}
+              src="/images/plot_cpu_time.svg"
+              alt="Curve of the CPU time of each docking across the benchmark"
+              width={640}
+              height={400}
               loading="lazy"
               className="w-full h-auto"
             />
+            <p className="text-xs text-slate-400 dark:text-slate-500 mt-2 text-center">
+              CPU time is the wall-clock time multiplied by the number of cores, so it is
+              the same on any machine. Divide it by your cores to get the wait: 20 CPU
+              minutes is 2.5 minutes on 8 cores.
+            </p>
           </div>
         </div>
 
@@ -93,7 +108,9 @@ export function Performance() {
               ))}
             </div>
             <p className="text-center text-xs text-slate-400 dark:text-slate-500 mt-6">
-              Tested on standard computational hardware. Actual performance may vary based on protein size and complexity.
+              A docking runs in parallel, so it finishes faster on more cores: the median
+              is 4.9 minutes on 4 cores, 2.4 on 8, and 39 seconds on 30. Larger complexes
+              take longer.
             </p>
           </div>
 

@@ -8,7 +8,7 @@ const features = [
       </svg>
     ),
     title: 'Fast',
-    description: 'Median docking time of ~15 seconds. 56% of cases complete within 20 seconds, making it suitable for high-throughput screening.',
+    description: 'A median docking takes 2.4 minutes on 8 cores, or 39 seconds on 30. Early stopping ends four runs in five before the generation cap.',
   },
   {
     icon: (
@@ -35,7 +35,7 @@ const features = [
       </svg>
     ),
     title: 'Production-ready',
-    description: '95.9% success rate on the Protein-Protein Docking Benchmark v5. Validated across 271 protein complexes.',
+    description: '99.3% success rate on the Protein-Protein Docking Benchmark 5.5, across all 271 complexes.',
   },
 ]
 
