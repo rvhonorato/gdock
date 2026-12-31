@@ -169,6 +169,8 @@ node_modules/
 *.log
 .env.local
 # Vitest browser mode (failure screenshots) and coverage
+# Vitest 5 writes them in .vitest/attachments/, older versions in __screenshots__/
+.vitest/
 __screenshots__/
 coverage/
 test-results/
