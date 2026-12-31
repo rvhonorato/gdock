@@ -183,6 +183,12 @@ gdock score \
   --restraints A.933:B.6,A.936:B.8,A.940:B.42
 ```
 
+It writes one TSV header and one row: the energy terms, the weights, and three
+values that are not part of the score. `clashes` counts the atom pairs closer
+than 2 A, `contacts` the pairs within 5 A, and `clash_pct` is their ratio. The
+score has no clash term, so this ratio is how you tell whether two partners
+interpenetrate. A bound complex reads near zero.
+
 ### Generate restraints (`restraints`)
 
 Generate restraints from interface contacts in a native structure:

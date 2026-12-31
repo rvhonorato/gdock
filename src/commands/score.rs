@@ -1,6 +1,7 @@
 use super::{inputs_of, read_evaluator, read_or_exit, warn_about_unused_chains};
 use crate::api;
 use crate::constants::EnergyWeights;
+use crate::evaluator;
 use crate::fitness;
 use crate::input::{Input, Reference};
 use crate::restraints;
@@ -25,6 +26,9 @@ pub fn score(
     if restraint_pairs.is_some() {
         columns.push("air");
     }
+    // The clash ratio has no weight. The score has no clash term, so this is
+    // the only way to see if the two partners interpenetrate.
+    columns.extend(["clashes", "contacts", "clash_pct"]);
     columns.extend(["w_vdw", "w_desolv", "w_air"]);
     if reference.is_some() {
         columns.extend(["dockq", "lrmsd", "irmsd", "fnat"]);
@@ -51,6 +55,12 @@ pub fn score(
     if restraint_pairs.is_some() {
         values.push(format!("{air:.3}"));
     }
+    let steric = evaluator::calculate_clashes(&receptor, &ligand);
+    values.extend([
+        steric.clashes.to_string(),
+        steric.interface_contacts.to_string(),
+        format!("{:.2}", steric.clash_percentage),
+    ]);
     values.extend([
         weights.vdw.to_string(),
         weights.desolv.to_string(),
